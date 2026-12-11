@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.BluetoothDisabled
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderShared
@@ -469,13 +470,59 @@ private fun AppCallDialog(
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit
 ) {
+    val unavailable = call.phase == CallPhase.ENDED &&
+        (call.statusNote.contains("offline", ignoreCase = true) || call.statusNote.contains("range", ignoreCase = true))
+    val title = when {
+        unavailable -> "Peer unavailable"
+        call.phase == CallPhase.INCOMING_RINGING -> "Incoming call"
+        call.phase == CallPhase.OUTGOING_RINGING -> "Calling"
+        call.phase == CallPhase.CONNECTING_AUDIO -> "Connecting call"
+        call.phase == CallPhase.ACTIVE -> "Call connected"
+        else -> "Call ended"
+    }
+    val statusIcon = if (unavailable) Icons.Outlined.BluetoothDisabled else Icons.Outlined.Call
+    val statusTint = when {
+        unavailable -> AlertAmber
+        call.phase == CallPhase.ACTIVE -> LiveGreen
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val statusContainer = when {
+        unavailable -> AlertAmberContainer
+        call.phase == CallPhase.ACTIVE -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+
     AlertDialog(
         onDismissRequest = if (call.phase == CallPhase.INCOMING_RINGING) onDecline else onHangUp,
-        title = { Text(if (call.phase == CallPhase.INCOMING_RINGING) "Incoming Bluetooth call" else "Bluetooth call") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = CircleShape, color = statusContainer) {
+                    Box(
+                        modifier = Modifier.size(44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(statusIcon, contentDescription = null, tint = statusTint)
+                    }
+                }
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    Text(call.peerName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(call.peerName, style = MaterialTheme.typography.titleMedium)
-                Text(call.statusNote.ifBlank { call.phase.name.replace('_', ' ').lowercase() })
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = statusContainer
+                ) {
+                    Text(
+                        text = call.statusNote.ifBlank { call.phase.name.replace('_', ' ').lowercase() },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 if (call.phase == CallPhase.ACTIVE) {
                     Text("${call.transportMode.label} · ${call.txPackets} sent · ${call.rxPackets} received")
                 }
