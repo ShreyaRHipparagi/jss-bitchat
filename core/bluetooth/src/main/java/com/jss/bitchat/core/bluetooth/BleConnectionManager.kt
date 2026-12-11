@@ -36,6 +36,7 @@ class BleConnectionManager(
     private val handshakeReadAttempts: Int = 4,
     private val handshakeRetryDelayMs: Long = 250L,
     private val reconnectBackoff: ReconnectBackoff = ReconnectBackoff(),
+    private val duplicateCooldownMs: Long = 15_000L,
     private val timeProvider: () -> Long = { System.currentTimeMillis() },
     private val elapsedTimeProvider: () -> Long = { SystemClock.elapsedRealtime() }
 ) {
@@ -57,6 +58,8 @@ class BleConnectionManager(
     private val reconnectAttempts = LinkedHashMap<String, Int>()
     private val nextReconnectAtMs = LinkedHashMap<String, Long>()
     private val recentDevices = LinkedHashMap<String, BluetoothDevice>()
+    private val knownPeerByAddress = LinkedHashMap<String, PeerId>()
+    private val duplicateCooldownUntilMs = LinkedHashMap<String, Long>()
     private val reconnectJobs = HashMap<String, Job>()
 
     val advertiseState: kotlinx.coroutines.flow.StateFlow<BleAdvertiseState>
@@ -186,6 +189,8 @@ class BleConnectionManager(
             reconnectAttempts.clear()
             nextReconnectAtMs.clear()
             recentDevices.clear()
+            knownPeerByAddress.clear()
+            duplicateCooldownUntilMs.clear()
         }
 
         val serverReady = server.open()
@@ -250,6 +255,8 @@ class BleConnectionManager(
             reconnectAttempts.clear()
             nextReconnectAtMs.clear()
             recentDevices.clear()
+            knownPeerByAddress.clear()
+            duplicateCooldownUntilMs.clear()
         }
         server.close()
 
@@ -279,12 +286,32 @@ class BleConnectionManager(
         startCentralConnection(address, device)
     }
 
+    private fun preferredRoleFor(peerId: PeerId): BleLinkRole {
+        return if (localHandshake.peerId.value < peerId.value) {
+            BleLinkRole.CENTRAL
+        } else {
+            BleLinkRole.PERIPHERAL
+        }
+    }
+
     private fun canAttemptConnection(address: String): Boolean = synchronized(lock) {
         if (!started) return@synchronized false
         if (centralLinksByAddress.containsKey(address)) return@synchronized false
         if (totalActiveAddressesLocked() >= maxConnections) return@synchronized false
+        val now = elapsedTimeProvider()
+        val duplicateUntil = duplicateCooldownUntilMs[address]
+        if (duplicateUntil != null && now < duplicateUntil) return@synchronized false
+        val knownPeer = knownPeerByAddress[address]
+        if (knownPeer != null) {
+            val activeLink = linksByPeer[knownPeer]
+            if (activeLink != null && activeLink.session.isReady &&
+                activeLink.role == preferredRoleFor(knownPeer)
+            ) {
+                return@synchronized false
+            }
+        }
         val nextAt = nextReconnectAtMs[address] ?: return@synchronized true
-        elapsedTimeProvider() >= nextAt
+        now >= nextAt
     }
 
     private fun totalActiveAddressesLocked(): Int {
@@ -455,13 +482,10 @@ class BleConnectionManager(
         var replacedLink: Link? = null
 
         synchronized(lock) {
+            knownPeerByAddress[link.address] = peerId
             val existing = linksByPeer[peerId]
             if (existing != null && existing !== link) {
-                val preferredRole = if (localHandshake.peerId.value < peerId.value) {
-                    BleLinkRole.CENTRAL
-                } else {
-                    BleLinkRole.PERIPHERAL
-                }
+                val preferredRole = preferredRoleFor(peerId)
                 when {
                     existing.role == preferredRole -> closeNewLink = true
                     link.role == preferredRole -> {
@@ -473,6 +497,10 @@ class BleConnectionManager(
             } else {
                 linksByPeer[peerId] = link
             }
+            if (closeNewLink) {
+                duplicateCooldownUntilMs[link.address] = elapsedTimeProvider() + duplicateCooldownMs
+            }
+            trimBackoffState()
         }
 
         if (closeNewLink) {
@@ -553,11 +581,7 @@ class BleConnectionManager(
                     }
 
                     BleLinkRole.PERIPHERAL -> {
-                        if (server.sendTx(link.address, fragment)) {
-                            GattOpResult.Success()
-                        } else {
-                            GattOpResult.Failure(-1, "TX notification rejected")
-                        }
+                        server.sendTx(link.address, fragment)
                     }
                 }
 
@@ -673,6 +697,7 @@ class BleConnectionManager(
         val job = synchronized(lock) {
             reconnectAttempts.remove(address)
             nextReconnectAtMs.remove(address)
+            duplicateCooldownUntilMs.remove(address)
             reconnectJobs.remove(address)
         }
         job?.cancel()
@@ -698,6 +723,14 @@ class BleConnectionManager(
             val oldest = recentDevices.keys.firstOrNull() ?: break
             recentDevices.remove(oldest)
         }
+        while (knownPeerByAddress.size > MAX_TRACKED_RECONNECTS) {
+            val oldest = knownPeerByAddress.keys.firstOrNull() ?: break
+            knownPeerByAddress.remove(oldest)
+        }
+        while (duplicateCooldownUntilMs.size > MAX_TRACKED_RECONNECTS) {
+            val oldest = duplicateCooldownUntilMs.keys.firstOrNull() ?: break
+            duplicateCooldownUntilMs.remove(oldest)
+        }
     }
 
     private fun detachLink(link: Link): Boolean {
@@ -713,6 +746,14 @@ class BleConnectionManager(
             val peerId = link.session.remotePeerId
             if (peerId != null && linksByPeer[peerId] === link) {
                 linksByPeer.remove(peerId)
+                // Allow immediate reconnection to any known address once the active link drops.
+                val iter = duplicateCooldownUntilMs.keys.iterator()
+                while (iter.hasNext()) {
+                    val addr = iter.next()
+                    if (knownPeerByAddress[addr] == peerId) {
+                        iter.remove()
+                    }
+                }
             }
             return wasTracked
         }

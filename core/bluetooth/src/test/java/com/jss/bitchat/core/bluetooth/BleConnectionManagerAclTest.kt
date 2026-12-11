@@ -96,4 +96,88 @@ class BleConnectionManagerAclTest {
         verify(exactly = 0) { mockServer.disconnect("AA:BB:CC:DD:EE:FF") }
         verify(exactly = 0) { mockClient.close() }
     }
+
+    @Test
+    fun `duplicate central connection suppresses rapid retries until preferred link drops`() {
+        val local = BleHandshake(peerId = PeerId("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
+        val remotePeer = PeerId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val remoteHandshake = BleHandshake(peerId = remotePeer)
+        var nowMs = 1_000L
+
+        val manager = BleConnectionManager(
+            context = context,
+            localHandshake = local,
+            externalScope = scope,
+            scanner = scanner,
+            advertiser = advertiser,
+            duplicateCooldownMs = 15_000L,
+            elapsedTimeProvider = { nowMs }
+        )
+
+        val startedField = BleConnectionManager::class.java.getDeclaredField("started")
+        startedField.isAccessible = true
+        startedField.setBoolean(manager, true)
+
+        val serverField = BleConnectionManager::class.java.getDeclaredField("server")
+        serverField.isAccessible = true
+        serverField.set(manager, mockk<BleGattServer>(relaxed = true))
+
+        val listenerField = BleConnectionManager::class.java.getDeclaredField("serverListener")
+        listenerField.isAccessible = true
+        val serverListener = listenerField.get(manager) as BleGattServer.Listener
+
+        // Remote peer ("aaaa..." < "bbbb...") connects as CENTRAL -> local prefers PERIPHERAL.
+        val peripheralAddr = "11:22:33:44:55:66"
+        serverListener.onPeerConnected(peripheralAddr)
+        serverListener.onMtuChanged(peripheralAddr, 517)
+        serverListener.onControlFrame(peripheralAddr, remoteHandshake.toByteArray())
+        assertThat(manager.readyPeers()).containsExactly(remotePeer)
+
+        // Simulate duplicate CENTRAL connect on rotated scan MAC failing in registerReadyLink
+        val linkClass = Class.forName("com.jss.bitchat.core.bluetooth.BleConnectionManager\$Link")
+        val linkCtor = linkClass.getDeclaredConstructor(
+            String::class.java,
+            BleLinkRole::class.java,
+            BleLinkSession::class.java,
+            FrameReassembler::class.java,
+            BleGattClient::class.java
+        )
+        linkCtor.isAccessible = true
+        val scanAddr = "66:55:44:33:22:11"
+        val dupSession = BleLinkSession(local, BleLinkRole.CENTRAL, scanAddr).apply {
+            markConnecting()
+            onConnected()
+            onMtuChanged(247)
+            onRemoteHandshake(remoteHandshake.toByteArray())
+        }
+        val dupLink = linkCtor.newInstance(
+            scanAddr,
+            BleLinkRole.CENTRAL,
+            dupSession,
+            FrameReassembler(),
+            mockk<BleGattClient>(relaxed = true)
+        )
+        val regMethod = BleConnectionManager::class.java.getDeclaredMethod(
+            "registerReadyLink",
+            linkClass,
+            PeerId::class.java
+        )
+        regMethod.isAccessible = true
+        regMethod.invoke(manager, dupLink, remotePeer)
+
+        val canAttemptMethod = BleConnectionManager::class.java.getDeclaredMethod(
+            "canAttemptConnection",
+            String::class.java
+        )
+        canAttemptMethod.isAccessible = true
+
+        // Even after duplicateCooldownMs passes, active preferred link suppresses duplicate central connects
+        nowMs += 60_000L
+        assertThat(canAttemptMethod.invoke(manager, scanAddr) as Boolean).isFalse()
+
+        // Once the active PERIPHERAL link drops, reconnection to the scan MAC becomes eligible again
+        serverListener.onPeerDisconnected(peripheralAddr)
+        assertThat(manager.readyPeers()).isEmpty()
+        assertThat(canAttemptMethod.invoke(manager, scanAddr) as Boolean).isTrue()
+    }
 }

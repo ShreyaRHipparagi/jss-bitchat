@@ -45,11 +45,13 @@ class BleLinkSession(
     /**
      * Usable characteristic value size for fragment payloads.
      *
-     * Android's ATT write/notification payload is MTU - 3 bytes. The framing
-     * layer must remain correct even at the minimum 20-byte payload.
+     * Android's ATT write/notification payload is bounded by both `mtu - 3` and
+     * Android's 512-byte GATT attribute limit (`GATT_MAX_ATTR_LEN = 512`),
+     * which matters on Android 14+ where negotiated MTU defaults to 517.
      */
     fun usableAttPayloadBytes(): Int {
-        return maxOf(BleFramingConstants.MIN_USABLE_ATT_PAYLOAD_BYTES, mtu - ATT_OVERHEAD_BYTES)
+        return minOf(MAX_GATT_ATTRIBUTE_LENGTH, mtu - ATT_OVERHEAD_BYTES)
+            .coerceAtLeast(BleFramingConstants.MIN_USABLE_ATT_PAYLOAD_BYTES)
     }
 
     @Synchronized
@@ -165,6 +167,7 @@ class BleLinkSession(
     companion object {
         const val DEFAULT_ATT_MTU: Int = 23
         const val ATT_OVERHEAD_BYTES: Int = 3
+        const val MAX_GATT_ATTRIBUTE_LENGTH: Int = 512
 
         /**
          * Minimum MTU for a 27-byte CONTROL write/read/notification.

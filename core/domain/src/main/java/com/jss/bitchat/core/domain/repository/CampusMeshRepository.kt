@@ -27,12 +27,14 @@ import com.jss.bitchat.core.domain.model.TransferDirection
 import com.jss.bitchat.core.domain.model.TransferStatus
 import com.jss.bitchat.core.domain.service.MeshSessionController
 import com.jss.bitchat.core.domain.service.MeshSessionState
+import com.jss.bitchat.core.mesh.ByteArrayKey
 import com.jss.bitchat.core.mesh.LinkEvent
 import com.jss.bitchat.core.mesh.MeshEvent
 import com.jss.bitchat.core.mesh.PeerId
 import com.jss.bitchat.core.protocol.AppPayload
 import com.jss.bitchat.core.protocol.AppPayloadCodec
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -61,6 +64,13 @@ class CampusMeshRepository @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val incomingChunks = ConcurrentHashMap<String, ConcurrentHashMap<Int, ByteArray>>()
+    private val directAckLock = Any()
+    private val pendingDirectAcks = HashMap<ByteArrayKey, CompletableDeferred<Result<Unit>>>()
+    private val recentDirectOutcomes = object : LinkedHashMap<ByteArrayKey, Result<Unit>>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ByteArrayKey, Result<Unit>>?): Boolean {
+            return size > 64
+        }
+    }
 
     val meshState: StateFlow<MeshSessionState> = sessionController.state
     val isBluetoothEnabled: StateFlow<Boolean> = sessionController.isBluetoothEnabled
@@ -401,7 +411,7 @@ class CampusMeshRepository @Inject constructor(
             return Result.success(Unit)
         }
 
-        sessionController.sendDirect(
+        val offerResult = sendDirectAndAwaitAck(
             destination,
             AppPayload.FileOffer(
                 transferId = transferId,
@@ -413,14 +423,28 @@ class CampusMeshRepository @Inject constructor(
                 sentAtEpochMs = now
             )
         )
+        if (offerResult.isFailure) {
+            markOutgoingTransferFailed(transferId)
+            return Result.failure(
+                IllegalStateException(
+                    offerResult.exceptionOrNull()?.message
+                        ?: "Peer $peerName did not acknowledge file offer over BLE"
+                )
+            )
+        }
 
         for (index in 0 until totalChunks) {
+            val latest = fileTransferDao.findById(transferId)
+            if (latest == null || latest.status == TransferStatus.DECLINED.wireValue) {
+                return Result.failure(IllegalStateException("File transfer was cancelled or declined"))
+            }
+
             val start = index * chunkSize
             val end = minOf(bytes.size, start + chunkSize)
             val slice = bytes.copyOfRange(start, end)
             val encoded = java.util.Base64.getEncoder().encodeToString(slice)
 
-            sessionController.sendDirect(
+            val chunkResult = sendDirectAndAwaitAck(
                 destination,
                 AppPayload.FileChunk(
                     transferId = transferId,
@@ -429,6 +453,15 @@ class CampusMeshRepository @Inject constructor(
                     dataBase64 = encoded
                 )
             )
+            if (chunkResult.isFailure) {
+                markOutgoingTransferFailed(transferId)
+                return Result.failure(
+                    IllegalStateException(
+                        "Failed at chunk ${index + 1}/$totalChunks: " +
+                            (chunkResult.exceptionOrNull()?.message ?: "BLE delivery failed")
+                    )
+                )
+            }
 
             val percent = (((index + 1) * 100) / totalChunks).coerceIn(1, 100)
             fileTransferDao.findById(transferId)?.let { existing ->
@@ -448,6 +481,57 @@ class CampusMeshRepository @Inject constructor(
         }
 
         return Result.success(Unit)
+    }
+
+    private suspend fun markOutgoingTransferFailed(transferId: String) {
+        fileTransferDao.findById(transferId)?.let { existing ->
+            if (existing.status != TransferStatus.COMPLETED.wireValue) {
+                fileTransferDao.upsert(
+                    existing.copy(
+                        status = TransferStatus.FAILED.wireValue,
+                        updatedAtEpochMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun sendDirectAndAwaitAck(
+        destination: PeerId,
+        payload: AppPayload,
+        timeoutMs: Long = DIRECT_ACK_TIMEOUT_MS
+    ): Result<Unit> {
+        val msgId = sessionController.sendDirect(destination, payload)
+            ?: return Result.failure(IllegalStateException("BLE mesh is not running"))
+
+        val deferred = CompletableDeferred<Result<Unit>>()
+        synchronized(directAckLock) {
+            val completedEarly = recentDirectOutcomes.remove(msgId)
+            if (completedEarly != null) {
+                return completedEarly
+            }
+            pendingDirectAcks[msgId] = deferred
+        }
+
+        return try {
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+                ?: Result.failure(IllegalStateException("Timed out waiting for peer ACK over BLE"))
+        } finally {
+            synchronized(directAckLock) {
+                pendingDirectAcks.remove(msgId)
+            }
+        }
+    }
+
+    private fun recordDirectOutcome(messageId: ByteArrayKey, result: Result<Unit>) {
+        synchronized(directAckLock) {
+            val waiter = pendingDirectAcks.remove(messageId)
+            if (waiter != null) {
+                waiter.complete(result)
+            } else {
+                recentDirectOutcomes[messageId] = result
+            }
+        }
     }
 
     suspend fun acceptTransfer(transferId: String) {
@@ -548,6 +632,7 @@ class CampusMeshRepository @Inject constructor(
                     when (event) {
                         is MeshEvent.MessageDelivered -> handleInboundPayload(event)
                         is MeshEvent.EndToEndAckReceived -> {
+                            recordDirectOutcome(event.messageId, Result.success(Unit))
                             messageDao.updateDeliveryStatusByMeshId(
                                 meshMessageId = event.messageId.toString(),
                                 status = DeliveryStatus.DELIVERED.wireValue
@@ -557,6 +642,10 @@ class CampusMeshRepository @Inject constructor(
                             messageDao.markRelayedIfQueued(event.messageId.toString())
                         }
                         is MeshEvent.MessageDeliveryFailed -> {
+                            recordDirectOutcome(
+                                event.messageId,
+                                Result.failure(IllegalStateException(event.reason))
+                            )
                             messageDao.markFailedIfNotDelivered(event.messageId.toString())
                         }
                         else -> Unit
@@ -716,7 +805,13 @@ class CampusMeshRepository @Inject constructor(
             }
 
             is AppPayload.FileOffer -> {
-                incomingChunks[decoded.transferId] = ConcurrentHashMap()
+                val existing = fileTransferDao.findById(decoded.transferId)
+                if (existing?.status == TransferStatus.COMPLETED.wireValue) {
+                    return
+                }
+                val map = incomingChunks.getOrPut(decoded.transferId) { ConcurrentHashMap() }
+                val received = map.size
+                val percent = ((received * 100) / max(1, decoded.totalChunks)).coerceIn(0, 99)
                 fileTransferDao.upsert(
                     FileTransferEntity(
                         id = decoded.transferId,
@@ -726,15 +821,16 @@ class CampusMeshRepository @Inject constructor(
                         fileName = decoded.fileName,
                         mimeType = decoded.mimeType,
                         sizeBytes = decoded.sizeBytes,
-                        localPath = null,
+                        localPath = existing?.localPath,
                         status = TransferStatus.TRANSFERRING.wireValue,
-                        progressPercent = 0,
+                        progressPercent = percent,
                         totalChunks = decoded.totalChunks,
-                        receivedChunks = 0,
+                        receivedChunks = received,
                         createdAtEpochMs = decoded.sentAtEpochMs,
                         updatedAtEpochMs = now
                     )
                 )
+                tryAssembleIncomingFile(decoded.transferId, event.source, now)
             }
 
             is AppPayload.FileChunk -> {
@@ -747,50 +843,7 @@ class CampusMeshRepository @Inject constructor(
 
                 val map = incomingChunks.getOrPut(decoded.transferId) { ConcurrentHashMap() }
                 map[decoded.chunkIndex] = raw
-
-                val receivedCount = map.size
-                val percent = ((receivedCount * 100) / max(1, decoded.totalChunks)).coerceIn(0, 100)
-                val existing = fileTransferDao.findById(decoded.transferId)
-
-                var savedPath: String? = existing?.localPath
-                var status = TransferStatus.TRANSFERRING
-
-                if (receivedCount >= decoded.totalChunks && existing != null) {
-                    val outDir = File(context.filesDir, "received").apply { mkdirs() }
-                    val safeName = existing.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    val outFile = File(outDir, "${decoded.transferId}_$safeName")
-                    outFile.outputStream().use { out ->
-                        for (i in 0 until decoded.totalChunks) {
-                            map[i]?.let { out.write(it) }
-                        }
-                    }
-                    savedPath = outFile.absolutePath
-                    status = TransferStatus.COMPLETED
-                    incomingChunks.remove(decoded.transferId)
-
-                    runCatching {
-                        sessionController.sendDirect(
-                            event.source,
-                            AppPayload.FileTransferDecision(
-                                transferId = decoded.transferId,
-                                accepted = true,
-                                completed = true
-                            )
-                        )
-                    }
-                }
-
-                if (existing != null) {
-                    fileTransferDao.upsert(
-                        existing.copy(
-                            receivedChunks = receivedCount,
-                            progressPercent = percent,
-                            localPath = savedPath,
-                            status = status.wireValue,
-                            updatedAtEpochMs = System.currentTimeMillis()
-                        )
-                    )
-                }
+                tryAssembleIncomingFile(decoded.transferId, event.source, now)
             }
 
             is AppPayload.FileTransferDecision -> {
@@ -964,8 +1017,65 @@ class CampusMeshRepository @Inject constructor(
         userProfileStore.markSampleSeeded()
     }
 
+    private suspend fun tryAssembleIncomingFile(
+        transferId: String,
+        source: PeerId,
+        now: Long
+    ) {
+        val existing = fileTransferDao.findById(transferId) ?: return
+        if (existing.status == TransferStatus.COMPLETED.wireValue) return
+        val map = incomingChunks[transferId] ?: return
+        val total = max(1, existing.totalChunks)
+        val receivedCount = map.size.coerceAtMost(total)
+        val allChunksPresent = (0 until total).all { map.containsKey(it) }
+
+        if (allChunksPresent) {
+            val outDir = File(context.filesDir, "received").apply { mkdirs() }
+            val safeName = existing.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val outFile = File(outDir, "${transferId}_$safeName")
+            outFile.outputStream().use { out ->
+                for (i in 0 until total) {
+                    map[i]?.let { out.write(it) }
+                }
+            }
+            incomingChunks.remove(transferId)
+
+            fileTransferDao.upsert(
+                existing.copy(
+                    receivedChunks = total,
+                    progressPercent = 100,
+                    localPath = outFile.absolutePath,
+                    status = TransferStatus.COMPLETED.wireValue,
+                    updatedAtEpochMs = System.currentTimeMillis()
+                )
+            )
+
+            runCatching {
+                sessionController.sendDirect(
+                    source,
+                    AppPayload.FileTransferDecision(
+                        transferId = transferId,
+                        accepted = true,
+                        completed = true
+                    )
+                )
+            }
+        } else {
+            val percent = ((receivedCount * 100) / total).coerceIn(0, 99)
+            fileTransferDao.upsert(
+                existing.copy(
+                    receivedChunks = receivedCount,
+                    progressPercent = percent,
+                    status = TransferStatus.TRANSFERRING.wireValue,
+                    updatedAtEpochMs = now
+                )
+            )
+        }
+    }
+
     companion object {
         fun directConversationId(peerId: String): String = "dm-$peerId"
+        private const val DIRECT_ACK_TIMEOUT_MS = 12_000L
     }
 }
 

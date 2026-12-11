@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -87,6 +88,7 @@ class MeshSessionController @Inject constructor(
     private var linkJob: Job? = null
     private var routerEventsJob: Job? = null
     private var discoveryJob: Job? = null
+    private val lastScanLogMsByAddress = ConcurrentHashMap<String, Long>()
 
     init {
         adapterMonitor.register()
@@ -274,7 +276,12 @@ class MeshSessionController @Inject constructor(
 
         discoveryJob = scope.launch {
             activeEngine.connectionManager.discoveredPeers.collect { peer ->
-                recordDiagnostic("SCAN", "Discovered BLE ${peer.address} (RSSI ${peer.rssi} dBm)")
+                val now = System.currentTimeMillis()
+                val prev = lastScanLogMsByAddress[peer.address] ?: 0L
+                if (now - prev >= SCAN_LOG_THROTTLE_MS) {
+                    lastScanLogMsByAddress[peer.address] = now
+                    recordDiagnostic("SCAN", "Discovered BLE ${peer.address} (RSSI ${peer.rssi} dBm)")
+                }
             }
         }
     }
@@ -337,9 +344,11 @@ class MeshSessionController @Inject constructor(
             summary = summary
         )
         _diagnostics.value = (listOf(entry) + _diagnostics.value).take(MAX_DIAGNOSTICS)
+        runCatching { android.util.Log.d("JssMesh", "[$category] $summary") }
     }
 
     companion object {
         private const val MAX_DIAGNOSTICS = 80
+        private const val SCAN_LOG_THROTTLE_MS = 30_000L
     }
 }

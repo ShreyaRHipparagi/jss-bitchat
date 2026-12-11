@@ -13,6 +13,10 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -52,6 +56,15 @@ class BleGattServer(
 
         @Volatile
         var controlSubscribed: Boolean = false
+
+        val notifyMutex = Mutex()
+
+        @Volatile
+        var pendingNotification: CompletableDeferred<Int>? = null
+
+        fun cancelPending(status: Int = STATUS_DISCONNECTED) {
+            pendingNotification?.complete(status)
+        }
     }
 
     private val clients = ConcurrentHashMap<String, ClientState>()
@@ -91,6 +104,7 @@ class BleGattServer(
 
     @SuppressLint("MissingPermission")
     fun close() {
+        clients.values.forEach { it.cancelPending() }
         clients.clear()
         val server = gattServer
         gattServer = null
@@ -119,62 +133,101 @@ class BleGattServer(
     fun mtuFor(address: String): Int = clients[address]?.mtu ?: BleLinkSession.DEFAULT_ATT_MTU
 
     /**
-     * Sends one already-fragmented frame on TX. Returns false when the peer is
-     * not subscribed, the value exceeds the negotiated MTU, or the stack
-     * rejects the notification.
+     * Sends one already-fragmented frame on TX and suspends until Android fires
+     * [BluetoothGattServerCallback.onNotificationSent] for the packet. Serializing
+     * notifications per peer avoids overwriting/dropping chunks in the BLE stack.
      */
     @SuppressLint("MissingPermission")
-    fun sendTx(address: String, value: ByteArray): Boolean {
+    suspend fun sendTx(address: String, value: ByteArray): GattOpResult {
         return sendNotification(address, BleUuids.TX_CHARACTERISTIC_UUID, value, requireSubscription = true)
     }
 
     /** Sends one already-fragmented CONTROL value, normally a handshake. */
     @SuppressLint("MissingPermission")
-    fun sendControl(address: String, value: ByteArray): Boolean {
+    suspend fun sendControl(address: String, value: ByteArray): GattOpResult {
         return sendNotification(address, BleUuids.CONTROL_CHARACTERISTIC_UUID, value, requireSubscription = false)
     }
 
     @SuppressLint("MissingPermission")
-    private fun sendNotification(
+    private suspend fun sendNotification(
         address: String,
         characteristicUuid: UUID,
         value: ByteArray,
-        requireSubscription: Boolean
-    ): Boolean {
-        val server = gattServer ?: return false
-        val client = clients[address] ?: return false
-        if (requireSubscription) {
-            val subscribed = when (characteristicUuid) {
-                BleUuids.TX_CHARACTERISTIC_UUID -> client.txSubscribed
-                BleUuids.CONTROL_CHARACTERISTIC_UUID -> client.controlSubscribed
-                else -> false
-            }
-            if (!subscribed) return false
-        }
-        if (value.isEmpty() || value.size > client.mtu - BleLinkSession.ATT_OVERHEAD_BYTES) {
-            return false
-        }
+        requireSubscription: Boolean,
+        timeoutMs: Long = DEFAULT_NOTIFY_TIMEOUT_MS
+    ): GattOpResult {
+        val client = clients[address]
+            ?: return GattOpResult.Failure(-1, "Client $address not connected")
 
-        val characteristic = server.getService(BleUuids.SERVICE_UUID)
-            ?.getCharacteristic(characteristicUuid)
-            ?: return false
-
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                server.notifyCharacteristicChanged(
-                    client.device,
-                    characteristic,
-                    false,
-                    value
-                ) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                characteristic.value = value
-                @Suppress("DEPRECATION")
-                server.notifyCharacteristicChanged(client.device, characteristic, false)
+        return client.notifyMutex.withLock {
+            val server = gattServer
+                ?: return@withLock GattOpResult.Cancelled("GATT server closed")
+            if (clients[address] !== client) {
+                return@withLock GattOpResult.Cancelled("Client $address disconnected")
             }
-        } catch (_: SecurityException) {
-            false
+            if (requireSubscription) {
+                val subscribed = when (characteristicUuid) {
+                    BleUuids.TX_CHARACTERISTIC_UUID -> client.txSubscribed
+                    BleUuids.CONTROL_CHARACTERISTIC_UUID -> client.controlSubscribed
+                    else -> false
+                }
+                if (!subscribed) {
+                    return@withLock GattOpResult.Failure(-1, "Client $address not subscribed")
+                }
+            }
+            val maxPayload = minOf(
+                BleLinkSession.MAX_GATT_ATTRIBUTE_LENGTH,
+                client.mtu - BleLinkSession.ATT_OVERHEAD_BYTES
+            )
+            if (value.isEmpty() || value.size > maxPayload) {
+                return@withLock GattOpResult.Failure(-1, "Notification size ${value.size} exceeds max $maxPayload")
+            }
+
+            val characteristic = server.getService(BleUuids.SERVICE_UUID)
+                ?.getCharacteristic(characteristicUuid)
+                ?: return@withLock GattOpResult.Failure(-1, "Characteristic $characteristicUuid missing")
+
+            val deferred = CompletableDeferred<Int>()
+            client.pendingNotification = deferred
+
+            val initiated = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    server.notifyCharacteristicChanged(
+                        client.device,
+                        characteristic,
+                        false,
+                        value
+                    ) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    characteristic.value = value
+                    @Suppress("DEPRECATION")
+                    server.notifyCharacteristicChanged(client.device, characteristic, false)
+                }
+            } catch (_: SecurityException) {
+                false
+            }
+
+            if (!initiated) {
+                if (client.pendingNotification === deferred) {
+                    client.pendingNotification = null
+                }
+                return@withLock GattOpResult.Failure(-1, "TX notification rejected by BLE stack")
+            }
+
+            try {
+                val status = withTimeoutOrNull(timeoutMs) { deferred.await() }
+                    ?: return@withLock GattOpResult.Timeout(GattOpType.WRITE_CHARACTERISTIC)
+                when (status) {
+                    BluetoothGatt.GATT_SUCCESS -> GattOpResult.Success(status)
+                    STATUS_DISCONNECTED -> GattOpResult.Cancelled("Client $address disconnected")
+                    else -> GattOpResult.Failure(status, "TX notification failed (status=$status)")
+                }
+            } finally {
+                if (client.pendingNotification === deferred) {
+                    client.pendingNotification = null
+                }
+            }
         }
     }
 
@@ -236,7 +289,7 @@ class BleGattServer(
                 }
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    clients.remove(address)
+                    clients.remove(address)?.cancelPending()
                     listener.onPeerDisconnected(address)
                 }
             }
@@ -406,8 +459,14 @@ class BleGattServer(
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             val address = device.address ?: return
+            clients[address]?.pendingNotification?.complete(status)
             listener.onNotificationSent(address, status)
         }
+    }
+
+    private companion object {
+        const val DEFAULT_NOTIFY_TIMEOUT_MS = 5_000L
+        const val STATUS_DISCONNECTED = -1000
     }
 
     @SuppressLint("MissingPermission")

@@ -352,6 +352,108 @@ class CampusMeshRepositoryEdgeCaseTest {
         delay(80)
         assertThat(peerDao.findById(remotePeerId.value)?.isOnline).isFalse()
     }
+
+    @Test
+    fun `chunks arriving before FileOffer are preserved and reassembled`(): Unit = runBlocking {
+        val originalData = "Pre-offer chunk ordering check over BLE GATT mesh".toByteArray()
+        val transferId = "tx-preoffer"
+
+        fun packetFor(payload: AppPayload): MeshEvent.MessageDelivered {
+            val bytes = AppPayloadCodec.encode(payload)
+            val id = PacketIdGenerator().generateId()
+            return MeshEvent.MessageDelivered(
+                messageId = ByteArrayKey(id),
+                source = remotePeerId,
+                packet = MeshPacket(
+                    protocolVersion = ProtocolLimits.PROTOCOL_VERSION,
+                    packetId = id,
+                    messageId = id,
+                    sourceId = remotePeerId.toByteArray(),
+                    destinationId = localPeerFlow.value!!.toByteArray(),
+                    packetType = PacketType.DATA,
+                    ttl = ProtocolLimits.INITIAL_TTL,
+                    sequenceNumber = 1L,
+                    payload = bytes
+                )
+            )
+        }
+
+        // Deliver chunk 0 BEFORE FileOffer arrives
+        meshEventsFlow.emit(
+            packetFor(
+                AppPayload.FileChunk(
+                    transferId = transferId,
+                    chunkIndex = 0,
+                    totalChunks = 1,
+                    dataBase64 = Base64.getEncoder().encodeToString(originalData)
+                )
+            )
+        )
+        delay(60)
+
+        // Now deliver FileOffer — must NOT clear pre-received chunk 0
+        meshEventsFlow.emit(
+            packetFor(
+                AppPayload.FileOffer(
+                    transferId = transferId,
+                    fileName = "preoffer.txt",
+                    mimeType = "text/plain",
+                    sizeBytes = originalData.size.toLong(),
+                    totalChunks = 1,
+                    senderName = "student 1",
+                    sentAtEpochMs = 20L
+                )
+            )
+        )
+        delay(100)
+
+        val saved = fileTransferDao.findById(transferId)
+        assertThat(saved).isNotNull()
+        assertThat(saved!!.status).isEqualTo(TransferStatus.COMPLETED.wireValue)
+        assertThat(saved.progressPercent).isEqualTo(100)
+        assertThat(File(saved.localPath!!).readBytes()).isEqualTo(originalData)
+    }
+
+    @Test
+    fun `sendFileToPeer waits for ACKs sequentially and marks FAILED when a chunk fails`(): Unit = runBlocking {
+        meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, setOf(remotePeerId))
+        val sentPayloads = mutableListOf<AppPayload>()
+        var callCount = 0
+
+        coEvery { sessionController.sendDirect(remotePeerId, any()) } coAnswers {
+            val payload = secondArg<AppPayload>()
+            sentPayloads.add(payload)
+            val msgId = ByteArrayKey(PacketIdGenerator().generateId())
+            val idx = callCount++
+            // ACK offer + chunk 0, then fail chunk 1
+            if (idx < 2) {
+                meshEventsFlow.emit(MeshEvent.EndToEndAckReceived(msgId, remotePeerId))
+            } else {
+                meshEventsFlow.emit(MeshEvent.MessageDeliveryFailed(msgId, remotePeerId, "Link lost"))
+            }
+            msgId
+        }
+
+        val payloadBytes = ByteArray(AppPayloadCodec.FILE_CHUNK_RAW_BYTES * 2 + 50) { 0x2A }
+        val result = repository.sendFileToPeer(
+            peerId = remotePeerId.value,
+            peerName = "lohit",
+            fileName = "notes.bin",
+            mimeType = "application/octet-stream",
+            bytes = payloadBytes
+        )
+
+        assertThat(result.isFailure).isTrue()
+        // Stopped cleanly at chunk 1 without flooding chunk 2
+        assertThat(sentPayloads).hasSize(3)
+        assertThat(sentPayloads[0]).isInstanceOf(AppPayload.FileOffer::class.java)
+        assertThat(sentPayloads[1]).isInstanceOf(AppPayload.FileChunk::class.java)
+        assertThat(sentPayloads[2]).isInstanceOf(AppPayload.FileChunk::class.java)
+
+        val transfer = fileTransferDao.observeAll().first().first()
+        assertThat(transfer.status).isEqualTo(TransferStatus.FAILED.wireValue)
+        assertThat(transfer.receivedChunks).isEqualTo(1)
+    }
 }
 
 private class FakePeerDao : PeerDao {

@@ -135,4 +135,11 @@ class BleLinkSessionTest {
         assertEquals(32, identity.peerId.value.length)
         assertTrue(identity.peerId.value.all { it in '0'..'9' || it in 'a'..'f' })
     }
+
+    @Test
+    fun `usable ATT payload caps at 512 bytes when negotiated MTU is 517`() {
+        val session = connectedSession(mtu = 517)
+        assertEquals(BleLinkSession.MAX_GATT_ATTRIBUTE_LENGTH, session.usableAttPayloadBytes())
+        assertEquals(512, session.usableAttPayloadBytes())
+    }
 }
