@@ -75,6 +75,8 @@ class BleGattClient(
         }
     }
 
+    fun connectedDevice(): BluetoothDevice? = gatt?.device
+
     fun verifyService(): Boolean {
         val current = gatt ?: return false
         val service = current.getService(BleUuids.SERVICE_UUID) ?: return false

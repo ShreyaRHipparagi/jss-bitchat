@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jss.bitchat.core.ui.theme.LiveGreen
@@ -52,9 +53,9 @@ fun PeerAvatar(
     val fg = contentColor ?: palette.content
     val initials = name.trim()
         .split(Regex("\\s+"))
-        .filter { it.isNotEmpty() }
+        .mapNotNull { token -> token.firstOrNull { it.isLetterOrDigit() } }
         .take(2)
-        .joinToString("") { it.first().uppercaseChar().toString() }
+        .joinToString("") { it.uppercaseChar().toString() }
         .ifBlank { "JB" }
 
     Box(modifier = Modifier.size(size)) {
@@ -127,6 +128,9 @@ fun CampusTagChip(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             color = colors.content
         )
     }

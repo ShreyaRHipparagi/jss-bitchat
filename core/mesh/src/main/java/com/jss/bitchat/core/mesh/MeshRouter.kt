@@ -203,6 +203,40 @@ class MeshRouter(
     }
 
     /**
+     * Sends an un-acknowledged [PacketType.CONTROL] packet toward [destination]
+     * without scheduling E2E retries. Ideal for real-time voice audio frames over BLE.
+     */
+    suspend fun sendControl(
+        destination: PeerId,
+        payload: ByteArray,
+        ttl: Int = ProtocolLimits.INITIAL_TTL
+    ): ByteArrayKey {
+        require(destination != PeerId.BROADCAST) {
+            "Use sendBroadcast for the reserved broadcast destination"
+        }
+
+        val messageId = idGenerator.generateId()
+        val packetId = idGenerator.generateId()
+
+        val packet = MeshPacket(
+            protocolVersion = ProtocolLimits.PROTOCOL_VERSION,
+            packetId = packetId,
+            messageId = messageId,
+            sourceId = localPeerId.toByteArray(),
+            destinationId = destination.toByteArray(),
+            packetType = PacketType.CONTROL,
+            ttl = ttl,
+            sequenceNumber = sequenceCounter.getAndIncrement(),
+            payload = payload
+        )
+
+        duplicateCache.insert(packetId.asKey())
+        floodPacket(packet, ingressPeer = null)
+
+        return messageId.asKey()
+    }
+
+    /**
      * Retries sending a previously originated message using a fresh packet ID.
      *
      * Manual retries reschedule the automatic retry chain so a caller cannot

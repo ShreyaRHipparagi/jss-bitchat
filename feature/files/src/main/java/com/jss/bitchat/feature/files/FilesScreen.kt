@@ -1,5 +1,7 @@
 package com.jss.bitchat.feature.files
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,12 +20,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -34,15 +41,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jss.bitchat.core.domain.model.CampusFileTransfer
 import com.jss.bitchat.core.domain.model.TransferDirection
 import com.jss.bitchat.core.domain.model.TransferStatus
+import java.io.File
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
 import com.jss.bitchat.core.ui.components.GradientHeroBanner
@@ -61,6 +77,16 @@ fun FilesScreen(
     viewModel: FilesViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var previewTransfer by remember { mutableStateOf<CampusFileTransfer?>(null) }
+
+    previewTransfer?.let { target ->
+        ReceivedFilePreviewDialog(
+            transfer = target,
+            onDismiss = { previewTransfer = null },
+            onOpenExternal = { openReceivedFileExternally(context, target) }
+        )
+    }
 
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -181,7 +207,9 @@ fun FilesScreen(
                 TransferCard(
                     transfer = transfer,
                     onAccept = { viewModel.acceptTransfer(transfer.id) },
-                    onDecline = { viewModel.declineTransfer(transfer.id) }
+                    onDecline = { viewModel.declineTransfer(transfer.id) },
+                    onPreview = { previewTransfer = transfer },
+                    onOpenExternal = { openReceivedFileExternally(context, transfer) }
                 )
             }
         }
@@ -192,7 +220,9 @@ fun FilesScreen(
 private fun TransferCard(
     transfer: CampusFileTransfer,
     onAccept: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    onPreview: () -> Unit,
+    onOpenExternal: () -> Unit
 ) {
     val statusColors = categoryColorsFor(transfer.status.name)
     val isIncoming = transfer.direction == TransferDirection.INCOMING
@@ -254,10 +284,23 @@ private fun TransferCard(
             if (transfer.localPath != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Saved: ${transfer.localPath}",
+                    text = "Saved: ${File(transfer.localPath!!).name}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPreview) {
+                        Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview")
+                    }
+                    Button(onClick = onOpenExternal) {
+                        Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open")
+                    }
+                }
             }
 
             if (isIncoming && transfer.status == TransferStatus.WAITING) {
@@ -267,6 +310,98 @@ private fun TransferCard(
                     OutlinedButton(onClick = onDecline) { Text("Decline") }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReceivedFilePreviewDialog(
+    transfer: CampusFileTransfer,
+    onDismiss: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val file = transfer.localPath?.let { File(it) }
+    val previewContent = remember(transfer.localPath) {
+        if (file == null || !file.exists()) {
+            "File is no longer present on local storage."
+        } else {
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: ByteArray(0)
+            val looksText = bytes.isNotEmpty() && bytes.count { b ->
+                val c = b.toInt() and 0xFF
+                c == 9 || c == 10 || c == 13 || c in 32..126
+            } >= (bytes.size * 0.85)
+            if (looksText || transfer.mimeType.startsWith("text/")) {
+                bytes.toString(Charsets.UTF_8)
+            } else {
+                "Binary file (${transfer.mimeType}, ${formatByteSize(transfer.sizeBytes)})\n\n" +
+                    "Tap Open With to launch it with an external app.\n\nPath: ${file.absolutePath}"
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(transfer.fileName) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "From ${transfer.peerName} · ${formatByteSize(transfer.sizeBytes)} · ${transfer.mimeType}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = previewContent.take(8_000),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onOpenExternal) {
+                Text("Open With")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(previewContent)) }) {
+                    Text("Copy")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        }
+    )
+}
+
+private fun openReceivedFileExternally(context: Context, transfer: CampusFileTransfer) {
+    val path = transfer.localPath ?: return
+    val file = File(path)
+    if (!file.exists()) return
+    val uri = runCatching {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }.getOrNull() ?: return
+
+    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, transfer.mimeType.ifBlank { "*/*" })
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = runCatching { context.startActivity(viewIntent) }.isSuccess
+    if (!launched) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = transfer.mimeType.ifBlank { "*/*" }
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(shareIntent, "Open or share ${transfer.fileName}")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
     }
 }

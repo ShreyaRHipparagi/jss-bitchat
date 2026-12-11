@@ -98,4 +98,36 @@ sealed interface AppPayload {
         val accepted: Boolean,
         val completed: Boolean
     ) : AppPayload
+
+    @Serializable
+    enum class CallSignalType {
+        INVITE,
+        ACCEPT,
+        DECLINE,
+        BUSY,
+        HANGUP
+    }
+
+    @Serializable
+    @SerialName("call_signal")
+    data class CallSignal(
+        val callId: String,
+        val signalType: CallSignalType,
+        val callerName: String,
+        val callerRole: String,
+        val l2capPsm: Int = 0,
+        val sentAtEpochMs: Long
+    ) : AppPayload
+
+    @Serializable
+    @SerialName("call_audio")
+    data class CallAudioFrame(
+        @SerialName("c") val callId: String,
+        @SerialName("q") val seq: Int,
+        @SerialName("r") val sampleRateHz: Int,
+        @SerialName("n") val sampleCount: Int,
+        @SerialName("p") val prevSample: Int,
+        @SerialName("i") val stepIndex: Int,
+        @SerialName("d") val dataBase64: String
+    ) : AppPayload
 }

@@ -271,6 +271,16 @@ class BleConnectionManager(
         }
     }
 
+    fun deviceForPeer(peerId: PeerId): BluetoothDevice? {
+        return synchronized(lock) {
+            val link = linksByPeer[peerId]
+            val clientDevice = link?.client?.connectedDevice()
+            val serverDevice = link?.let { server.deviceForAddress(it.address) }
+            val recent = link?.let { recentDevices[it.address] }
+            clientDevice ?: serverDevice ?: recent
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Central/client bring-up
     // ---------------------------------------------------------------------

@@ -1,8 +1,10 @@
 package com.jss.bitchat.core.domain.service
 
+import android.bluetooth.BluetoothSocket
 import android.content.Context
 import com.jss.bitchat.core.bluetooth.BleAdapterMonitor
 import com.jss.bitchat.core.bluetooth.BleCapabilities
+import com.jss.bitchat.core.bluetooth.BleL2capVoiceSocket
 import com.jss.bitchat.core.bluetooth.BleMeshEngine
 import com.jss.bitchat.core.bluetooth.BlePermissions
 import com.jss.bitchat.core.bluetooth.BleStartResult
@@ -153,6 +155,26 @@ class MeshSessionController @Inject constructor(
         val messageId = activeEngine.sendBroadcast(bytes)
         recordDiagnostic("TX_BCAST", "Queued broadcast ${messageId.toString().take(8)} (${bytes.size}B)")
         return messageId
+    }
+
+    suspend fun sendControl(
+        destination: PeerId,
+        payload: AppPayload,
+        ttl: Int = com.jss.bitchat.core.protocol.ProtocolLimits.INITIAL_TTL
+    ): ByteArrayKey? {
+        val activeEngine = engine ?: return null
+        val bytes = AppPayloadCodec.encode(payload)
+        return activeEngine.sendControl(destination, bytes, ttl)
+    }
+
+    fun openCallAudioServer(): BleL2capVoiceSocket.ServerHandle? {
+        if (engine == null) return null
+        return BleL2capVoiceSocket.openServer(context)
+    }
+
+    suspend fun connectCallAudioClient(peerId: PeerId, psm: Int): BluetoothSocket? {
+        val dev = engine?.deviceForPeer(peerId) ?: return null
+        return BleL2capVoiceSocket.connectClient(dev, psm)
     }
 
     private suspend fun startLocked(): Boolean {

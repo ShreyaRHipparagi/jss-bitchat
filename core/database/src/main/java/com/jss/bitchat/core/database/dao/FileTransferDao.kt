@@ -22,4 +22,7 @@ interface FileTransferDao {
 
     @Query("DELETE FROM file_transfers WHERE status IN ('COMPLETED', 'DECLINED', 'FAILED')")
     suspend fun clearFinished()
+
+    @Query("UPDATE file_transfers SET status = 'FAILED', updatedAtEpochMs = :updatedAtMs WHERE status = 'TRANSFERRING'")
+    suspend fun failStaleTransfers(updatedAtMs: Long)
 }

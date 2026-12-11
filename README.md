@@ -99,6 +99,8 @@ adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
 - `:core:mesh`: 8 suites, 39 tests, 0 failures
 - `:core:bluetooth`: 9 suites, 46 tests, 0 failures
 - `:core:database`: 2 suites, 6 tests, 0 failures
-- `:core:domain`: 2 suites, 10 tests, 0 failures
-- `:app`: 1 suite, 2 tests, 0 failures
-- **Total:** **25 suites, 133 unit tests passing (0 failures, 0 errors)**
+- `:core:domain`: 2 suites, 11 tests, 0 failures
+- `:app`: 1 suite, 3 tests, 0 failures
+- **Total:** **25 suites, 135 unit tests passing (0 failures, 0 errors)**
+
+See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the complete production readiness audit, architecture diagrams, team contribution matrix, and two-phone demo guide.

@@ -11,6 +11,12 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sentAtEpochMs ASC")
     fun observeByConversation(conversationId: String): Flow<List<MessageEntity>>
 
+    @Query("SELECT COUNT(*) FROM messages")
+    fun observeTotalCount(): Flow<Int>
+
+    @Query("SELECT * FROM messages ORDER BY sentAtEpochMs DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 20): Flow<List<MessageEntity>>
+
     @Upsert
     suspend fun upsert(message: MessageEntity)
 

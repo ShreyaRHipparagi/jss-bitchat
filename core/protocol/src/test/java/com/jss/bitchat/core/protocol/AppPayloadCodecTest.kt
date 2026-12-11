@@ -90,4 +90,32 @@ class AppPayloadCodecTest {
             AppPayloadCodec.encode(payload)
         }
     }
+
+    @Test
+    fun `call signal and compact audio frame round-trip within ble packet limits`() {
+        val signal = AppPayload.CallSignal(
+            callId = "call-1",
+            signalType = AppPayload.CallSignalType.INVITE,
+            callerName = "Shreya R Hipparagi",
+            callerRole = "Project Lead",
+            l2capPsm = 135,
+            sentAtEpochMs = 1_700_000_003_000L
+        )
+        val decodedSignal = AppPayloadCodec.decode(AppPayloadCodec.encode(signal))
+        assertThat(decodedSignal).isEqualTo(signal)
+
+        val adpcmBase64 = java.util.Base64.getEncoder().encodeToString(ByteArray(240) { 0x55 })
+        val frame = AppPayload.CallAudioFrame(
+            callId = "call-1",
+            seq = 7,
+            sampleRateHz = 8_000,
+            sampleCount = 480,
+            prevSample = 321,
+            stepIndex = 12,
+            dataBase64 = adpcmBase64
+        )
+        val encodedFrame = AppPayloadCodec.encode(frame)
+        assertThat(encodedFrame.size).isLessThan(500)
+        assertThat(AppPayloadCodec.decode(encodedFrame)).isEqualTo(frame)
+    }
 }

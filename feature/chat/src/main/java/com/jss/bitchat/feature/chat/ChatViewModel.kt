@@ -105,11 +105,11 @@ class ChatViewModel @Inject constructor(
 
     fun selectConversation(conversationId: String?) {
         selectedConversationId.value = conversationId
-        if (conversationId != null) {
-            viewModelScope.launch {
-                repository.markConversationRead(conversationId)
-            }
-        }
+        repository.setActiveConversation(conversationId)
+    }
+
+    fun onLeaveScreen() {
+        repository.setActiveConversation(null)
     }
 
     fun setFilter(newFilter: ChatFilter) {

@@ -132,6 +132,8 @@ class BleGattServer(
 
     fun mtuFor(address: String): Int = clients[address]?.mtu ?: BleLinkSession.DEFAULT_ATT_MTU
 
+    fun deviceForAddress(address: String): BluetoothDevice? = clients[address]?.device
+
     /**
      * Sends one already-fragmented frame on TX and suspends until Android fires
      * [BluetoothGattServerCallback.onNotificationSent] for the packet. Serializing

@@ -15,12 +15,15 @@ import com.jss.bitchat.core.database.entity.FileTransferEntity
 import com.jss.bitchat.core.database.entity.MessageEntity
 import com.jss.bitchat.core.database.entity.PeerEntity
 import com.jss.bitchat.core.database.entity.SharedNoteEntity
+import com.jss.bitchat.core.domain.model.AlertKind
+import com.jss.bitchat.core.domain.model.CampusAlertItem
 import com.jss.bitchat.core.domain.model.CampusAnnouncement
 import com.jss.bitchat.core.domain.model.CampusConversation
 import com.jss.bitchat.core.domain.model.CampusFileTransfer
 import com.jss.bitchat.core.domain.model.CampusMessage
 import com.jss.bitchat.core.domain.model.CampusPeer
 import com.jss.bitchat.core.domain.model.CampusSharedNote
+import com.jss.bitchat.core.domain.model.DatabaseInspectorSnapshot
 import com.jss.bitchat.core.domain.model.DeliveryStatus
 import com.jss.bitchat.core.domain.model.MeshDiagnosticEntry
 import com.jss.bitchat.core.domain.model.TransferDirection
@@ -39,7 +42,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,6 +73,11 @@ class CampusMeshRepository @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val incomingChunks = ConcurrentHashMap<String, ConcurrentHashMap<Int, ByteArray>>()
+    private val activeConversationId = MutableStateFlow<String?>(null)
+    private val _alerts = MutableStateFlow<List<CampusAlertItem>>(emptyList())
+    val alerts: StateFlow<List<CampusAlertItem>> = _alerts.asStateFlow()
+    private val _popupAlerts = MutableSharedFlow<CampusAlertItem>(extraBufferCapacity = 32)
+    val popupAlerts: SharedFlow<CampusAlertItem> = _popupAlerts.asSharedFlow()
     private val directAckLock = Any()
     private val pendingDirectAcks = HashMap<ByteArrayKey, CompletableDeferred<Result<Unit>>>()
     private val recentDirectOutcomes = object : LinkedHashMap<ByteArrayKey, Result<Unit>>(64, 0.75f, false) {
@@ -100,8 +114,49 @@ class CampusMeshRepository @Inject constructor(
         list.map { it.toDomain() }
     }
 
+    val databaseSnapshot: Flow<DatabaseInspectorSnapshot> = combine(
+        combine(peers, conversations, announcements) { p, c, a -> Triple(p, c, a) },
+        combine(sharedNotes, fileTransfers, messageDao.observeTotalCount()) { n, f, mc -> Triple(n, f, mc) },
+        combine(messageDao.observeRecent(20), totalUnreadCount, localPeerId) { rm, unread, local ->
+            Triple(rm, unread, local)
+        }
+    ) { (peerList, convList, annList), (noteList, transferList, msgCount), (recentMsgs, unread, local) ->
+        val dbFile = runCatching { context.getDatabasePath(DB_FILE_NAME) }.getOrNull()
+        val dbPath = runCatching { dbFile?.absolutePath }.getOrNull().orEmpty()
+        val mainBytes = runCatching { if (dbFile != null && dbFile.exists()) dbFile.length() else 0L }.getOrDefault(0L)
+        val walBytes = runCatching {
+            val walFile = if (dbPath.isNotBlank()) File("$dbPath-wal") else null
+            if (walFile != null && walFile.exists()) walFile.length() else 0L
+        }.getOrDefault(0L)
+
+        DatabaseInspectorSnapshot(
+            dbName = DB_FILE_NAME,
+            schemaVersion = 1,
+            dbPath = dbPath,
+            mainFileBytes = mainBytes,
+            walFileBytes = walBytes,
+            localPeerHex = local?.value.orEmpty(),
+            totalPeers = peerList.size,
+            onlinePeers = peerList.count { it.isOnline },
+            conversationCount = convList.size,
+            messageCount = msgCount,
+            unreadCount = unread,
+            announcementCount = annList.size,
+            sharedNoteCount = noteList.size,
+            fileTransferCount = transferList.size,
+            completedTransferCount = transferList.count { it.status == TransferStatus.COMPLETED },
+            peers = peerList,
+            conversations = convList,
+            recentMessages = recentMsgs.map { it.toDomain() },
+            announcements = annList,
+            sharedNotes = noteList,
+            fileTransfers = transferList
+        )
+    }
+
     init {
         scope.launch {
+            fileTransferDao.failStaleTransfers(System.currentTimeMillis())
             seedCampusWorkspaceOnce()
         }
         observeMeshCallbacks()
@@ -117,8 +172,68 @@ class CampusMeshRepository @Inject constructor(
         conversationDao.clearUnread(conversationId)
     }
 
-    suspend fun updateProfile(displayName: String, department: String, role: String) {
-        userProfileStore.updateProfile(displayName, department, role)
+    fun setActiveConversation(conversationId: String?) {
+        activeConversationId.value = conversationId
+        if (conversationId != null) {
+            scope.launch {
+                conversationDao.clearUnread(conversationId)
+            }
+            _alerts.value = _alerts.value.map { alert ->
+                if (alert.conversationId == conversationId && !alert.isRead) {
+                    alert.copy(isRead = true)
+                } else {
+                    alert
+                }
+            }
+        }
+    }
+
+    fun markAlertRead(alertId: String) {
+        _alerts.value = _alerts.value.map { if (it.id == alertId) it.copy(isRead = true) else it }
+    }
+
+    fun markAllAlertsRead() {
+        _alerts.value = _alerts.value.map { if (it.isRead) it else it.copy(isRead = true) }
+    }
+
+    fun clearAlerts() {
+        _alerts.value = emptyList()
+    }
+
+    private fun recordInboundAlert(
+        kind: AlertKind,
+        title: String,
+        body: String,
+        senderName: String,
+        conversationId: String? = null,
+        transferId: String? = null,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+        suppressPopup: Boolean = false
+    ) {
+        val item = CampusAlertItem(
+            id = "alert-${UUID.randomUUID().toString().take(8)}",
+            kind = kind,
+            title = title,
+            body = body,
+            senderName = senderName,
+            conversationId = conversationId,
+            transferId = transferId,
+            timestampEpochMs = timestampEpochMs,
+            isRead = suppressPopup
+        )
+        _alerts.value = (listOf(item) + _alerts.value).take(MAX_ALERTS)
+        if (!suppressPopup) {
+            _popupAlerts.tryEmit(item)
+        }
+    }
+
+    suspend fun updateProfile(
+        displayName: String,
+        department: String,
+        role: String,
+        campus: String = "JSSATE Bengaluru"
+    ) {
+        userProfileStore.updateProfile(displayName, department, role, campus)
         broadcastOwnPresence()
     }
 
@@ -711,15 +826,17 @@ class CampusMeshRepository @Inject constructor(
                 val convId = directConversationId(sourceId)
                 val peer = peerDao.findById(sourceId)
                 val existingConv = conversationDao.findById(convId)
+                val isCurrentlyViewing = activeConversationId.value == convId
+                val senderLabel = decoded.senderName.ifBlank { peer?.displayName ?: "Peer ${sourceId.take(6)}" }
                 conversationDao.upsert(
                     ConversationEntity(
                         id = convId,
-                        title = decoded.senderName.ifBlank { peer?.displayName ?: "Peer ${sourceId.take(6)}" },
+                        title = senderLabel,
                         subtitle = peer?.let { "${it.department} · ${it.role}" } ?: decoded.senderRole,
                         isGroup = false,
                         peerId = sourceId,
                         memberCount = 2,
-                        unreadCount = (existingConv?.unreadCount ?: 0) + 1,
+                        unreadCount = if (isCurrentlyViewing) 0 else (existingConv?.unreadCount ?: 0) + 1,
                         lastMessagePreview = decoded.body,
                         relaySummary = "Delivered via BLE mesh",
                         lastActivityEpochMs = decoded.sentAtEpochMs
@@ -731,17 +848,27 @@ class CampusMeshRepository @Inject constructor(
                         meshMessageId = event.messageId.toString(),
                         conversationId = convId,
                         senderPeerId = sourceId,
-                        senderName = decoded.senderName,
+                        senderName = senderLabel,
                         isFromMe = false,
                         body = decoded.body,
                         deliveryStatus = DeliveryStatus.DELIVERED.wireValue,
                         sentAtEpochMs = decoded.sentAtEpochMs
                     )
                 )
+                recordInboundAlert(
+                    kind = AlertKind.DIRECT_MESSAGE,
+                    title = senderLabel,
+                    body = decoded.body,
+                    senderName = senderLabel,
+                    conversationId = convId,
+                    timestampEpochMs = decoded.sentAtEpochMs,
+                    suppressPopup = isCurrentlyViewing
+                )
             }
 
             is AppPayload.GroupText -> {
                 val existingConv = conversationDao.findById(decoded.roomId)
+                val isCurrentlyViewing = activeConversationId.value == decoded.roomId
                 conversationDao.upsert(
                     ConversationEntity(
                         id = decoded.roomId,
@@ -750,7 +877,7 @@ class CampusMeshRepository @Inject constructor(
                         isGroup = true,
                         peerId = null,
                         memberCount = existingConv?.memberCount ?: 3,
-                        unreadCount = (existingConv?.unreadCount ?: 0) + 1,
+                        unreadCount = if (isCurrentlyViewing) 0 else (existingConv?.unreadCount ?: 0) + 1,
                         lastMessagePreview = "${decoded.senderName}: ${decoded.body}",
                         relaySummary = "Multi-hop mesh channel",
                         lastActivityEpochMs = decoded.sentAtEpochMs
@@ -769,6 +896,15 @@ class CampusMeshRepository @Inject constructor(
                         sentAtEpochMs = decoded.sentAtEpochMs
                     )
                 )
+                recordInboundAlert(
+                    kind = AlertKind.GROUP_MESSAGE,
+                    title = decoded.roomName,
+                    body = "${decoded.senderName}: ${decoded.body}",
+                    senderName = decoded.senderName,
+                    conversationId = decoded.roomId,
+                    timestampEpochMs = decoded.sentAtEpochMs,
+                    suppressPopup = isCurrentlyViewing
+                )
             }
 
             is AppPayload.AnnouncementBroadcast -> {
@@ -784,6 +920,13 @@ class CampusMeshRepository @Inject constructor(
                         featured = decoded.featured,
                         createdAtEpochMs = decoded.sentAtEpochMs
                     )
+                )
+                recordInboundAlert(
+                    kind = AlertKind.BROADCAST,
+                    title = "${decoded.tag}: ${decoded.title}",
+                    body = decoded.body,
+                    senderName = decoded.authorName,
+                    timestampEpochMs = decoded.sentAtEpochMs
                 )
             }
 
@@ -801,6 +944,13 @@ class CampusMeshRepository @Inject constructor(
                         availableOffline = true,
                         createdAtEpochMs = decoded.sentAtEpochMs
                     )
+                )
+                recordInboundAlert(
+                    kind = AlertKind.STUDY_NOTE,
+                    title = "Study Note: ${decoded.title}",
+                    body = decoded.description,
+                    senderName = decoded.authorName,
+                    timestampEpochMs = decoded.sentAtEpochMs
                 )
             }
 
@@ -829,6 +979,14 @@ class CampusMeshRepository @Inject constructor(
                         createdAtEpochMs = decoded.sentAtEpochMs,
                         updatedAtEpochMs = now
                     )
+                )
+                recordInboundAlert(
+                    kind = AlertKind.FILE_TRANSFER,
+                    title = "Receiving ${decoded.fileName}",
+                    body = "From ${decoded.senderName} · ${decoded.totalChunks} BLE chunks",
+                    senderName = decoded.senderName,
+                    transferId = decoded.transferId,
+                    timestampEpochMs = decoded.sentAtEpochMs
                 )
                 tryAssembleIncomingFile(decoded.transferId, event.source, now)
             }
@@ -861,6 +1019,13 @@ class CampusMeshRepository @Inject constructor(
                         )
                     )
                 }
+            }
+            is AppPayload.CallSignal -> {
+                // Call signal (ring, accept, decline, hang up) - logged only for now
+            }
+
+            is AppPayload.CallAudioFrame -> {
+                // Audio frame for peer-to-peer BLE calling - logged only for now
             }
         }
     }
@@ -1050,6 +1215,15 @@ class CampusMeshRepository @Inject constructor(
                 )
             )
 
+            recordInboundAlert(
+                kind = AlertKind.FILE_TRANSFER,
+                title = "Received ${existing.fileName}",
+                body = "Saved offline from ${existing.peerName} (${existing.totalChunks}/${existing.totalChunks} chunks)",
+                senderName = existing.peerName,
+                transferId = transferId,
+                timestampEpochMs = System.currentTimeMillis()
+            )
+
             runCatching {
                 sessionController.sendDirect(
                     source,
@@ -1076,6 +1250,8 @@ class CampusMeshRepository @Inject constructor(
     companion object {
         fun directConversationId(peerId: String): String = "dm-$peerId"
         private const val DIRECT_ACK_TIMEOUT_MS = 12_000L
+        private const val MAX_ALERTS = 40
+        private const val DB_FILE_NAME = "jss_bitchat.db"
     }
 }
 

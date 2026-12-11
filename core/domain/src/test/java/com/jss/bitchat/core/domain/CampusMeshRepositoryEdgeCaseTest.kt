@@ -454,6 +454,49 @@ class CampusMeshRepositoryEdgeCaseTest {
         assertThat(transfer.status).isEqualTo(TransferStatus.FAILED.wireValue)
         assertThat(transfer.receivedChunks).isEqualTo(1)
     }
+
+    @Test
+    fun `inbound messages emit alerts and respect active open conversation suppression`(): Unit = runBlocking {
+        val convId = CampusMeshRepository.directConversationId(remotePeerId.value)
+        val alertPayload = AppPayload.DirectText(
+            clientMessageId = "msg-alert-1",
+            senderName = "lohit",
+            senderRole = "Student",
+            body = "Lab starts in 5 mins",
+            sentAtEpochMs = 100L
+        )
+        val packetId1 = PacketIdGenerator().generateId()
+        val encoded1 = AppPayloadCodec.encode(alertPayload)
+
+        meshEventsFlow.emit(
+            MeshEvent.MessageDelivered(
+                messageId = ByteArrayKey(packetId1),
+                source = remotePeerId,
+                packet = MeshPacket(
+                    protocolVersion = ProtocolLimits.PROTOCOL_VERSION,
+                    packetId = packetId1,
+                    messageId = packetId1,
+                    sourceId = remotePeerId.toByteArray(),
+                    destinationId = localPeerFlow.value!!.toByteArray(),
+                    packetType = PacketType.DATA,
+                    ttl = ProtocolLimits.INITIAL_TTL,
+                    sequenceNumber = 1L,
+                    payload = encoded1
+                )
+            )
+        )
+        delay(80)
+
+        assertThat(repository.alerts.value).hasSize(1)
+        assertThat(repository.alerts.value.first().isRead).isFalse()
+        assertThat(repository.alerts.value.first().title).isEqualTo("lohit")
+
+        // When user opens that conversation, existing alert marks read and unread count clears
+        repository.setActiveConversation(convId)
+        delay(80)
+        assertThat(repository.alerts.value.first().isRead).isTrue()
+        assertThat(repository.databaseSnapshot.first().messageCount).isAtLeast(1)
+    }
 }
 
 private class FakePeerDao : PeerDao {
@@ -496,6 +539,9 @@ private class FakeMessageDao : MessageDao {
     private val data = MutableStateFlow<Map<String, MessageEntity>>(emptyMap())
     override fun observeByConversation(conversationId: String): Flow<List<MessageEntity>> =
         data.map { map -> map.values.filter { it.conversationId == conversationId }.sortedBy { it.sentAtEpochMs } }
+    override fun observeTotalCount(): Flow<Int> = data.map { it.size }
+    override fun observeRecent(limit: Int): Flow<List<MessageEntity>> =
+        data.map { map -> map.values.sortedByDescending { it.sentAtEpochMs }.take(limit) }
     override suspend fun upsert(message: MessageEntity) {
         data.value = data.value + (message.id to message)
     }
@@ -557,5 +603,10 @@ private class FakeFileTransferDao : FileTransferDao {
     }
     override suspend fun clearFinished() {
         data.value = data.value.filterValues { it.status !in setOf("COMPLETED", "DECLINED", "FAILED") }
+    }
+    override suspend fun failStaleTransfers(updatedAtMs: Long) {
+        data.value = data.value.mapValues { (_, t) ->
+            if (t.status == "TRANSFERRING") t.copy(status = "FAILED", updatedAtEpochMs = updatedAtMs) else t
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.jss.bitchat.core.bluetooth
 
+import android.bluetooth.BluetoothDevice
 import android.content.Context
 import com.jss.bitchat.core.identity.LocalPeerIdentity
 import com.jss.bitchat.core.mesh.ByteArrayKey
@@ -63,6 +64,16 @@ class BleMeshEngine(
     }
 
     fun readyPeers(): Set<PeerId> = transport.connectedPeers()
+
+    fun deviceForPeer(peerId: PeerId): BluetoothDevice? = connectionManager.deviceForPeer(peerId)
+
+    suspend fun sendControl(
+        destination: PeerId,
+        payload: ByteArray,
+        ttl: Int = ProtocolLimits.INITIAL_TTL
+    ): ByteArrayKey {
+        return router.sendControl(destination, payload, ttl)
+    }
 
     suspend fun sendMessage(
         destination: PeerId,

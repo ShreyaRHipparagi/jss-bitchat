@@ -124,3 +124,85 @@ data class MeshDiagnosticEntry(
     val category: String,
     val summary: String
 )
+
+enum class AlertKind(val label: String) {
+    DIRECT_MESSAGE("Direct Chat"),
+    GROUP_MESSAGE("Group Chat"),
+    BROADCAST("Broadcast"),
+    STUDY_NOTE("Study Note"),
+    FILE_TRANSFER("File Share"),
+    VOICE_CALL("Bluetooth Call")
+}
+
+enum class CallDirection {
+    OUTGOING,
+    INCOMING
+}
+
+enum class CallPhase {
+    OUTGOING_RINGING,
+    INCOMING_RINGING,
+    CONNECTING_AUDIO,
+    ACTIVE,
+    ENDED
+}
+
+enum class VoiceTransportMode(val label: String) {
+    CONNECTING("Starting Bluetooth audio…"),
+    L2CAP_HD("BLE L2CAP Voice Stream"),
+    GATT_MESH("BLE GATT Mesh Voice (8 kHz)")
+}
+
+data class ActiveCallSession(
+    val callId: String,
+    val peerId: String,
+    val peerName: String,
+    val peerRole: String,
+    val direction: CallDirection,
+    val phase: CallPhase,
+    val transportMode: VoiceTransportMode = VoiceTransportMode.CONNECTING,
+    val isMuted: Boolean = false,
+    val isSpeakerphoneOn: Boolean = true,
+    val hasMicPermission: Boolean = true,
+    val startedAtEpochMs: Long = System.currentTimeMillis(),
+    val connectedAtEpochMs: Long? = null,
+    val txPackets: Int = 0,
+    val rxPackets: Int = 0,
+    val statusNote: String = ""
+)
+
+data class CampusAlertItem(
+    val id: String,
+    val kind: AlertKind,
+    val title: String,
+    val body: String,
+    val senderName: String,
+    val conversationId: String? = null,
+    val transferId: String? = null,
+    val timestampEpochMs: Long,
+    val isRead: Boolean = false
+)
+
+data class DatabaseInspectorSnapshot(
+    val dbName: String = "jss_bitchat.db",
+    val schemaVersion: Int = 1,
+    val dbPath: String = "",
+    val mainFileBytes: Long = 0L,
+    val walFileBytes: Long = 0L,
+    val localPeerHex: String = "",
+    val totalPeers: Int = 0,
+    val onlinePeers: Int = 0,
+    val conversationCount: Int = 0,
+    val messageCount: Int = 0,
+    val unreadCount: Int = 0,
+    val announcementCount: Int = 0,
+    val sharedNoteCount: Int = 0,
+    val fileTransferCount: Int = 0,
+    val completedTransferCount: Int = 0,
+    val peers: List<CampusPeer> = emptyList(),
+    val conversations: List<CampusConversation> = emptyList(),
+    val recentMessages: List<CampusMessage> = emptyList(),
+    val announcements: List<CampusAnnouncement> = emptyList(),
+    val sharedNotes: List<CampusSharedNote> = emptyList(),
+    val fileTransfers: List<CampusFileTransfer> = emptyList()
+)
