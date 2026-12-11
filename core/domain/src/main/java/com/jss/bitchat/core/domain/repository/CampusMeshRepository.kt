@@ -1,7 +1,6 @@
 package com.jss.bitchat.core.domain.repository
 
 import android.content.Context
-import android.util.Base64
 import com.jss.bitchat.core.database.LocalUserProfile
 import com.jss.bitchat.core.database.UserProfileStore
 import com.jss.bitchat.core.database.dao.AnnouncementDao
@@ -190,6 +189,12 @@ class CampusMeshRepository @Inject constructor(
             )
         }
 
+        runCatching { AppPayloadCodec.encode(payload) }.onFailure { err ->
+            return Result.failure(
+                IllegalArgumentException(err.message ?: "Message exceeds BLE packet size limit")
+            )
+        }
+
         val meshMsgId = runCatching {
             if (isBroadcast) {
                 sessionController.sendBroadcast(payload)
@@ -241,6 +246,22 @@ class CampusMeshRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val id = "ann-${UUID.randomUUID().toString().take(8)}"
 
+        val payload = AppPayload.AnnouncementBroadcast(
+            announcementId = id,
+            tag = tag,
+            title = cleanTitle,
+            body = cleanBody,
+            authorName = profile.displayName,
+            authorRole = profile.role,
+            featured = featured,
+            sentAtEpochMs = now
+        )
+        runCatching { AppPayloadCodec.encode(payload) }.onFailure { err ->
+            return Result.failure(
+                IllegalArgumentException(err.message ?: "Announcement exceeds BLE packet size limit")
+            )
+        }
+
         announcementDao.upsert(
             AnnouncementEntity(
                 id = id,
@@ -256,18 +277,7 @@ class CampusMeshRepository @Inject constructor(
         )
 
         runCatching {
-            sessionController.sendBroadcast(
-                AppPayload.AnnouncementBroadcast(
-                    announcementId = id,
-                    tag = tag,
-                    title = cleanTitle,
-                    body = cleanBody,
-                    authorName = profile.displayName,
-                    authorRole = profile.role,
-                    featured = featured,
-                    sentAtEpochMs = now
-                )
-            )
+            sessionController.sendBroadcast(payload)
         }
 
         return Result.success(Unit)
@@ -292,6 +302,22 @@ class CampusMeshRepository @Inject constructor(
         val id = "note-${UUID.randomUUID().toString().take(8)}"
         val sizeBytes = cleanContent.toByteArray(Charsets.UTF_8).size.toLong()
 
+        val payload = AppPayload.SharedNoteBroadcast(
+            noteId = id,
+            category = category,
+            title = cleanTitle,
+            description = cleanDesc,
+            content = cleanContent,
+            authorName = profile.displayName,
+            sizeBytes = sizeBytes,
+            sentAtEpochMs = now
+        )
+        runCatching { AppPayloadCodec.encode(payload) }.onFailure { err ->
+            return Result.failure(
+                IllegalArgumentException(err.message ?: "Note exceeds BLE packet size limit")
+            )
+        }
+
         sharedNoteDao.upsert(
             SharedNoteEntity(
                 id = id,
@@ -308,18 +334,7 @@ class CampusMeshRepository @Inject constructor(
         )
 
         runCatching {
-            sessionController.sendBroadcast(
-                AppPayload.SharedNoteBroadcast(
-                    noteId = id,
-                    category = category,
-                    title = cleanTitle,
-                    description = cleanDesc,
-                    content = cleanContent,
-                    authorName = profile.displayName,
-                    sizeBytes = sizeBytes,
-                    sentAtEpochMs = now
-                )
-            )
+            sessionController.sendBroadcast(payload)
         }
 
         return Result.success(Unit)
@@ -390,7 +405,7 @@ class CampusMeshRepository @Inject constructor(
             val start = index * chunkSize
             val end = minOf(bytes.size, start + chunkSize)
             val slice = bytes.copyOfRange(start, end)
-            val encoded = Base64.encodeToString(slice, Base64.NO_WRAP)
+            val encoded = java.util.Base64.getEncoder().encodeToString(slice)
 
             sessionController.sendDirect(
                 destination,
@@ -473,6 +488,14 @@ class CampusMeshRepository @Inject constructor(
 
     private fun observeMeshCallbacks() {
         scope.launch {
+            sessionController.state.collect { state ->
+                if (state !is MeshSessionState.Running && state !is MeshSessionState.Starting) {
+                    peerDao.markAllOffline()
+                }
+            }
+        }
+
+        scope.launch {
             sessionController.linkEvents.collect { event ->
                 val now = System.currentTimeMillis()
                 when (event) {
@@ -508,27 +531,23 @@ class CampusMeshRepository @Inject constructor(
 
         scope.launch {
             sessionController.meshEvents.collect { event ->
-                when (event) {
-                    is MeshEvent.MessageDelivered -> handleInboundPayload(event)
-                    is MeshEvent.EndToEndAckReceived -> {
-                        messageDao.updateDeliveryStatusByMeshId(
-                            meshMessageId = event.messageId.toString(),
-                            status = DeliveryStatus.DELIVERED.wireValue
-                        )
+                runCatching {
+                    when (event) {
+                        is MeshEvent.MessageDelivered -> handleInboundPayload(event)
+                        is MeshEvent.EndToEndAckReceived -> {
+                            messageDao.updateDeliveryStatusByMeshId(
+                                meshMessageId = event.messageId.toString(),
+                                status = DeliveryStatus.DELIVERED.wireValue
+                            )
+                        }
+                        is MeshEvent.PacketRelayed -> {
+                            messageDao.markRelayedIfQueued(event.messageId.toString())
+                        }
+                        is MeshEvent.MessageDeliveryFailed -> {
+                            messageDao.markFailedIfNotDelivered(event.messageId.toString())
+                        }
+                        else -> Unit
                     }
-                    is MeshEvent.PacketRelayed -> {
-                        messageDao.updateDeliveryStatusByMeshId(
-                            meshMessageId = event.messageId.toString(),
-                            status = DeliveryStatus.RELAYED.wireValue
-                        )
-                    }
-                    is MeshEvent.MessageDeliveryFailed -> {
-                        messageDao.updateDeliveryStatusByMeshId(
-                            meshMessageId = event.messageId.toString(),
-                            status = DeliveryStatus.FAILED.wireValue
-                        )
-                    }
-                    else -> Unit
                 }
             }
         }
@@ -706,8 +725,14 @@ class CampusMeshRepository @Inject constructor(
             }
 
             is AppPayload.FileChunk -> {
+                if (decoded.totalChunks <= 0 || decoded.chunkIndex !in 0 until decoded.totalChunks) {
+                    return
+                }
+                val raw = runCatching {
+                    java.util.Base64.getDecoder().decode(decoded.dataBase64)
+                }.getOrNull() ?: return
+
                 val map = incomingChunks.getOrPut(decoded.transferId) { ConcurrentHashMap() }
-                val raw = Base64.decode(decoded.dataBase64, Base64.NO_WRAP)
                 map[decoded.chunkIndex] = raw
 
                 val receivedCount = map.size

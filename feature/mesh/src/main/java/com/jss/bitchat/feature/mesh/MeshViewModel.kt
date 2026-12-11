@@ -86,33 +86,20 @@ class MeshViewModel @Inject constructor(
     }
 
     fun startMesh() {
-        val missing = missingPermissions()
-        if (missing.isNotEmpty()) {
-            return
-        }
-        val precondition = sessionController.refreshCapabilities()
-        if (precondition != null) {
-            // Let sessionController evaluate and emit BluetoothDisabled / LocationDisabled / etc.
-            serviceLauncher.startMeshService()
+        if (!sessionController.ensureReadyOrUpdateState()) {
             return
         }
         serviceLauncher.startMeshService()
     }
 
     fun onPermissionsResult() {
-        val stillMissing = missingPermissions()
-        if (stillMissing.isEmpty()) {
+        if (sessionController.ensureReadyOrUpdateState()) {
             serviceLauncher.startMeshService()
-        } else {
-            viewModelScope.launch {
-                sessionController.refreshCapabilities()
-            }
         }
     }
 
     fun onBluetoothTurnedOn() {
-        val pre = sessionController.refreshCapabilities()
-        if (pre == null || pre is BleStartResult.Started) {
+        if (sessionController.ensureReadyOrUpdateState()) {
             serviceLauncher.startMeshService()
         }
     }

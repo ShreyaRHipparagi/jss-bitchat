@@ -1,0 +1,436 @@
+package com.jss.bitchat.core.domain
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.google.common.truth.Truth.assertThat
+import com.jss.bitchat.core.database.LocalUserProfile
+import com.jss.bitchat.core.database.UserProfileStore
+import com.jss.bitchat.core.database.dao.AnnouncementDao
+import com.jss.bitchat.core.database.dao.ConversationDao
+import com.jss.bitchat.core.database.dao.FileTransferDao
+import com.jss.bitchat.core.database.dao.MessageDao
+import com.jss.bitchat.core.database.dao.PeerDao
+import com.jss.bitchat.core.database.dao.SharedNoteDao
+import com.jss.bitchat.core.database.entity.AnnouncementEntity
+import com.jss.bitchat.core.database.entity.ConversationEntity
+import com.jss.bitchat.core.database.entity.FileTransferEntity
+import com.jss.bitchat.core.database.entity.MessageEntity
+import com.jss.bitchat.core.database.entity.PeerEntity
+import com.jss.bitchat.core.database.entity.SharedNoteEntity
+import com.jss.bitchat.core.domain.model.DeliveryStatus
+import com.jss.bitchat.core.domain.model.TransferStatus
+import com.jss.bitchat.core.domain.repository.CampusMeshRepository
+import com.jss.bitchat.core.domain.service.MeshSessionController
+import com.jss.bitchat.core.domain.service.MeshSessionState
+import com.jss.bitchat.core.mesh.ByteArrayKey
+import com.jss.bitchat.core.mesh.LinkEvent
+import com.jss.bitchat.core.mesh.MeshEvent
+import com.jss.bitchat.core.mesh.PeerId
+import com.jss.bitchat.core.protocol.AppPayload
+import com.jss.bitchat.core.protocol.AppPayloadCodec
+import com.jss.bitchat.core.protocol.MeshPacket
+import com.jss.bitchat.core.protocol.PacketIdGenerator
+import com.jss.bitchat.core.protocol.PacketType
+import com.jss.bitchat.core.protocol.ProtocolLimits
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.Base64
+
+class CampusMeshRepositoryEdgeCaseTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var storeScope: CoroutineScope
+    private lateinit var userProfileStore: UserProfileStore
+    private lateinit var mockContext: Context
+    private lateinit var sessionController: MeshSessionController
+
+    private val meshStateFlow = MutableStateFlow<MeshSessionState>(MeshSessionState.Stopped)
+    private val btEnabledFlow = MutableStateFlow(true)
+    private val localPeerFlow = MutableStateFlow<PeerId?>(PeerId("11111111111111111111111111111111"))
+    private val meshEventsFlow = MutableSharedFlow<MeshEvent>(extraBufferCapacity = 32)
+    private val linkEventsFlow = MutableSharedFlow<LinkEvent>(extraBufferCapacity = 32)
+
+    private lateinit var peerDao: FakePeerDao
+    private lateinit var conversationDao: FakeConversationDao
+    private lateinit var messageDao: FakeMessageDao
+    private lateinit var announcementDao: FakeAnnouncementDao
+    private lateinit var sharedNoteDao: FakeSharedNoteDao
+    private lateinit var fileTransferDao: FakeFileTransferDao
+
+    private lateinit var repository: CampusMeshRepository
+
+    private val remotePeerId = PeerId("22222222222222222222222222222222")
+
+    @Before
+    fun setUp(): Unit = runBlocking {
+        storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        userProfileStore = UserProfileStore(
+            PreferenceDataStoreFactory.create(
+                scope = storeScope,
+                produceFile = { File(tempFolder.root, "profile.preferences_pb") }
+            )
+        )
+        userProfileStore.markSampleSeeded()
+        userProfileStore.updateProfile("Shreya Test", "ISE", "CR")
+
+        mockContext = mockk(relaxed = true)
+        every { mockContext.filesDir } returns tempFolder.root
+
+        sessionController = mockk(relaxed = true)
+        every { sessionController.state } returns meshStateFlow
+        every { sessionController.isBluetoothEnabled } returns btEnabledFlow
+        every { sessionController.localPeerId } returns localPeerFlow
+        every { sessionController.meshEvents } returns meshEventsFlow
+        every { sessionController.linkEvents } returns linkEventsFlow
+        every { sessionController.diagnostics } returns MutableStateFlow(emptyList())
+        coEvery { sessionController.getOrCreateLocalPeerId() } returns localPeerFlow.value!!
+
+        peerDao = FakePeerDao()
+        conversationDao = FakeConversationDao()
+        messageDao = FakeMessageDao()
+        announcementDao = FakeAnnouncementDao()
+        sharedNoteDao = FakeSharedNoteDao()
+        fileTransferDao = FakeFileTransferDao()
+
+        repository = CampusMeshRepository(
+            context = mockContext,
+            sessionController = sessionController,
+            userProfileStore = userProfileStore,
+            peerDao = peerDao,
+            conversationDao = conversationDao,
+            messageDao = messageDao,
+            announcementDao = announcementDao,
+            sharedNoteDao = sharedNoteDao,
+            fileTransferDao = fileTransferDao
+        )
+    }
+
+    @After
+    fun tearDown() {
+        storeScope.cancel()
+    }
+
+    @Test
+    fun `empty and oversized messages, announcements, and notes fail cleanly`(): Unit = runBlocking {
+        val convId = repository.createGroupConversation("Test Room", "ISE")
+
+        assertThat(repository.sendMessage(convId, "   ").isFailure).isTrue()
+        assertThat(
+            repository.sendMessage(convId, "X".repeat(ProtocolLimits.DEFAULT_MAX_PAYLOAD_SIZE_BYTES)).isFailure
+        ).isTrue()
+
+        assertThat(repository.publishAnnouncement("Department", "", "Body").isFailure).isTrue()
+        assertThat(
+            repository.publishAnnouncement(
+                "Department",
+                "Big",
+                "Y".repeat(ProtocolLimits.DEFAULT_MAX_PAYLOAD_SIZE_BYTES)
+            ).isFailure
+        ).isTrue()
+
+        assertThat(repository.publishSharedNote("ISE / CS", "Title", "Desc", "").isFailure).isTrue()
+        assertThat(
+            repository.publishSharedNote(
+                "ISE / CS",
+                "Big Note",
+                "Desc",
+                "Z".repeat(ProtocolLimits.DEFAULT_MAX_PAYLOAD_SIZE_BYTES)
+            ).isFailure
+        ).isTrue()
+    }
+
+    @Test
+    fun `delivery status advances QUEUED to RELAYED to DELIVERED and never downgrades`(): Unit = runBlocking {
+        val convId = CampusMeshRepository.directConversationId(remotePeerId.value)
+        conversationDao.upsert(
+            ConversationEntity(
+                id = convId,
+                title = "Peer",
+                subtitle = "ISE",
+                isGroup = false,
+                peerId = remotePeerId.value,
+                memberCount = 2,
+                unreadCount = 0,
+                lastMessagePreview = "",
+                relaySummary = "BLE",
+                lastActivityEpochMs = 1L
+            )
+        )
+
+        val meshMsgId = ByteArrayKey(PacketIdGenerator().generateId())
+        meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, setOf(remotePeerId))
+        coEvery { sessionController.sendDirect(remotePeerId, any()) } returns meshMsgId
+
+        val sendRes = repository.sendMessage(convId, "Hello over mesh")
+        assertThat(sendRes.isSuccess).isTrue()
+
+        val initial = repository.observeMessages(convId).first()
+        assertThat(initial).hasSize(1)
+        assertThat(initial.first().deliveryStatus).isEqualTo(DeliveryStatus.QUEUED)
+
+        // Relay event updates QUEUED -> RELAYED
+        meshEventsFlow.emit(
+            MeshEvent.PacketRelayed(
+                packetId = ByteArrayKey(PacketIdGenerator().generateId()),
+                messageId = meshMsgId,
+                packetType = PacketType.DATA,
+                destination = remotePeerId,
+                forwardedTo = setOf(remotePeerId)
+            )
+        )
+        delay(80)
+        assertThat(repository.observeMessages(convId).first().first().deliveryStatus)
+            .isEqualTo(DeliveryStatus.RELAYED)
+
+        // End-to-end ACK updates RELAYED -> DELIVERED
+        meshEventsFlow.emit(MeshEvent.EndToEndAckReceived(meshMsgId, remotePeerId))
+        delay(80)
+        assertThat(repository.observeMessages(convId).first().first().deliveryStatus)
+            .isEqualTo(DeliveryStatus.DELIVERED)
+
+        // Late relay / failure must NEVER downgrade DELIVERED
+        meshEventsFlow.emit(
+            MeshEvent.PacketRelayed(
+                packetId = ByteArrayKey(PacketIdGenerator().generateId()),
+                messageId = meshMsgId,
+                packetType = PacketType.DATA,
+                destination = remotePeerId,
+                forwardedTo = setOf(remotePeerId)
+            )
+        )
+        meshEventsFlow.emit(MeshEvent.MessageDeliveryFailed(meshMsgId, remotePeerId, "Late timeout"))
+        delay(80)
+        assertThat(repository.observeMessages(convId).first().first().deliveryStatus)
+            .isEqualTo(DeliveryStatus.DELIVERED)
+    }
+
+    @Test
+    fun `out-of-order BLE file chunks reassemble accurately and corrupt chunks are ignored`(): Unit = runBlocking {
+        val originalData = ByteArray(AppPayloadCodec.FILE_CHUNK_RAW_BYTES * 2 + 123) { i ->
+            ((i * 17) and 0xFF).toByte()
+        }
+        val chunkSize = AppPayloadCodec.FILE_CHUNK_RAW_BYTES
+        val totalChunks = 3
+        val transferId = "tx-reorder"
+
+        fun packetFor(payload: AppPayload): MeshEvent.MessageDelivered {
+            val bytes = AppPayloadCodec.encode(payload)
+            val id = PacketIdGenerator().generateId()
+            return MeshEvent.MessageDelivered(
+                messageId = ByteArrayKey(id),
+                source = remotePeerId,
+                packet = MeshPacket(
+                    protocolVersion = ProtocolLimits.PROTOCOL_VERSION,
+                    packetId = id,
+                    messageId = id,
+                    sourceId = remotePeerId.toByteArray(),
+                    destinationId = localPeerFlow.value!!.toByteArray(),
+                    packetType = PacketType.DATA,
+                    ttl = ProtocolLimits.INITIAL_TTL,
+                    sequenceNumber = 1L,
+                    payload = bytes
+                )
+            )
+        }
+
+        // 1. Send offer
+        meshEventsFlow.emit(
+            packetFor(
+                AppPayload.FileOffer(
+                    transferId = transferId,
+                    fileName = "lab report.txt",
+                    mimeType = "text/plain",
+                    sizeBytes = originalData.size.toLong(),
+                    totalChunks = totalChunks,
+                    senderName = "Rohan",
+                    sentAtEpochMs = 10L
+                )
+            )
+        )
+        delay(50)
+
+        // 2. Corrupt base64 chunk and out-of-bounds index must not crash collector
+        meshEventsFlow.emit(
+            packetFor(AppPayload.FileChunk(transferId, chunkIndex = 0, totalChunks = 3, dataBase64 = "%%%NOT_BASE64%%%"))
+        )
+        meshEventsFlow.emit(
+            packetFor(AppPayload.FileChunk(transferId, chunkIndex = 99, totalChunks = 3, dataBase64 = "AAAA"))
+        )
+        delay(50)
+
+        // 3. Deliver valid chunks out-of-order: chunk 2, chunk 0, chunk 1
+        val chunks = (0 until totalChunks).map { idx ->
+            val start = idx * chunkSize
+            val end = minOf(originalData.size, start + chunkSize)
+            val slice = originalData.copyOfRange(start, end)
+            AppPayload.FileChunk(
+                transferId = transferId,
+                chunkIndex = idx,
+                totalChunks = totalChunks,
+                dataBase64 = Base64.getEncoder().encodeToString(slice)
+            )
+        }
+        meshEventsFlow.emit(packetFor(chunks[2]))
+        meshEventsFlow.emit(packetFor(chunks[0]))
+        meshEventsFlow.emit(packetFor(chunks[1]))
+        delay(120)
+
+        val savedTransfer = fileTransferDao.findById(transferId)
+        assertThat(savedTransfer).isNotNull()
+        assertThat(savedTransfer!!.status).isEqualTo(TransferStatus.COMPLETED.wireValue)
+        assertThat(savedTransfer.progressPercent).isEqualTo(100)
+        assertThat(savedTransfer.localPath).isNotNull()
+
+        val diskBytes = File(savedTransfer.localPath!!).readBytes()
+        assertThat(diskBytes).isEqualTo(originalData)
+    }
+
+    @Test
+    fun `file over 64 KiB limit is rejected`(): Unit = runBlocking {
+        val oversized = ByteArray(AppPayloadCodec.MAX_INLINE_BLE_FILE_BYTES.toInt() + 1)
+        val result = repository.sendFileToPeer(
+            peerId = remotePeerId.value,
+            peerName = "Rohan",
+            fileName = "huge.bin",
+            mimeType = "application/octet-stream",
+            bytes = oversized
+        )
+        assertThat(result.isFailure).isTrue()
+    }
+
+    @Test
+    fun `stopping mesh marks all connected peers offline`(): Unit = runBlocking {
+        meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, setOf(remotePeerId))
+        linkEventsFlow.emit(LinkEvent.Connected(remotePeerId))
+        delay(80)
+        assertThat(peerDao.findById(remotePeerId.value)?.isOnline).isTrue()
+
+        meshStateFlow.value = MeshSessionState.BluetoothDisabled("BT turned off")
+        delay(80)
+        assertThat(peerDao.findById(remotePeerId.value)?.isOnline).isFalse()
+    }
+}
+
+private class FakePeerDao : PeerDao {
+    private val data = MutableStateFlow<Map<String, PeerEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<PeerEntity>> = data.map { it.values.toList() }
+    override suspend fun findById(peerId: String): PeerEntity? = data.value[peerId]
+    override suspend fun upsert(peer: PeerEntity) {
+        data.value = data.value + (peer.peerId to peer)
+    }
+    override suspend fun upsertAll(peers: List<PeerEntity>) {
+        data.value = data.value + peers.associateBy { it.peerId }
+    }
+    override suspend fun updateOnlineStatus(peerId: String, online: Boolean, seenAtMs: Long) {
+        data.value[peerId]?.let { existing ->
+            upsert(existing.copy(isOnline = online, lastSeenEpochMs = seenAtMs))
+        }
+    }
+    override suspend fun markAllOffline() {
+        data.value = data.value.mapValues { (_, p) -> p.copy(isOnline = false) }
+    }
+}
+
+private class FakeConversationDao : ConversationDao {
+    private val data = MutableStateFlow<Map<String, ConversationEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<ConversationEntity>> = data.map { it.values.toList() }
+    override suspend fun findById(id: String): ConversationEntity? = data.value[id]
+    override suspend fun upsert(conversation: ConversationEntity) {
+        data.value = data.value + (conversation.id to conversation)
+    }
+    override suspend fun upsertAll(conversations: List<ConversationEntity>) {
+        data.value = data.value + conversations.associateBy { it.id }
+    }
+    override suspend fun clearUnread(conversationId: String) {
+        data.value[conversationId]?.let { upsert(it.copy(unreadCount = 0)) }
+    }
+    override fun observeTotalUnread(): Flow<Int> = data.map { it.values.sumOf { c -> c.unreadCount } }
+}
+
+private class FakeMessageDao : MessageDao {
+    private val data = MutableStateFlow<Map<String, MessageEntity>>(emptyMap())
+    override fun observeByConversation(conversationId: String): Flow<List<MessageEntity>> =
+        data.map { map -> map.values.filter { it.conversationId == conversationId }.sortedBy { it.sentAtEpochMs } }
+    override suspend fun upsert(message: MessageEntity) {
+        data.value = data.value + (message.id to message)
+    }
+    override suspend fun upsertAll(messages: List<MessageEntity>) {
+        data.value = data.value + messages.associateBy { it.id }
+    }
+    override suspend fun updateDeliveryStatusByMeshId(meshMessageId: String, status: String) {
+        data.value = data.value.mapValues { (_, m) ->
+            if (m.meshMessageId == meshMessageId) m.copy(deliveryStatus = status) else m
+        }
+    }
+    override suspend fun markRelayedIfQueued(meshMessageId: String) {
+        data.value = data.value.mapValues { (_, m) ->
+            if (m.meshMessageId == meshMessageId && m.deliveryStatus == "QUEUED") {
+                m.copy(deliveryStatus = "RELAYED")
+            } else m
+        }
+    }
+    override suspend fun markFailedIfNotDelivered(meshMessageId: String) {
+        data.value = data.value.mapValues { (_, m) ->
+            if (m.meshMessageId == meshMessageId && m.deliveryStatus != "DELIVERED") {
+                m.copy(deliveryStatus = "FAILED")
+            } else m
+        }
+    }
+}
+
+private class FakeAnnouncementDao : AnnouncementDao {
+    private val data = MutableStateFlow<Map<String, AnnouncementEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<AnnouncementEntity>> = data.map { it.values.toList() }
+    override suspend fun upsert(announcement: AnnouncementEntity) {
+        data.value = data.value + (announcement.id to announcement)
+    }
+    override suspend fun upsertAll(announcements: List<AnnouncementEntity>) {
+        data.value = data.value + announcements.associateBy { it.id }
+    }
+}
+
+private class FakeSharedNoteDao : SharedNoteDao {
+    private val data = MutableStateFlow<Map<String, SharedNoteEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<SharedNoteEntity>> = data.map { it.values.toList() }
+    override suspend fun upsert(note: SharedNoteEntity) {
+        data.value = data.value + (note.id to note)
+    }
+    override suspend fun upsertAll(notes: List<SharedNoteEntity>) {
+        data.value = data.value + notes.associateBy { it.id }
+    }
+}
+
+private class FakeFileTransferDao : FileTransferDao {
+    private val data = MutableStateFlow<Map<String, FileTransferEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<FileTransferEntity>> = data.map { it.values.toList() }
+    override suspend fun findById(id: String): FileTransferEntity? = data.value[id]
+    override suspend fun upsert(transfer: FileTransferEntity) {
+        data.value = data.value + (transfer.id to transfer)
+    }
+    override suspend fun upsertAll(transfers: List<FileTransferEntity>) {
+        data.value = data.value + transfers.associateBy { it.id }
+    }
+    override suspend fun clearFinished() {
+        data.value = data.value.filterValues { it.status !in setOf("COMPLETED", "DECLINED", "FAILED") }
+    }
+}

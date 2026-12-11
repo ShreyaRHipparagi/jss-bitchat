@@ -95,10 +95,10 @@ adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
 ```
 
 ### Verified Test Summary
-- `:core:protocol`: 2 suites, 25 tests, 0 failures
+- `:core:protocol`: 3 suites, 30 tests, 0 failures
 - `:core:mesh`: 8 suites, 39 tests, 0 failures
-- `:core:bluetooth`: 8 suites, 41 tests, 0 failures
+- `:core:bluetooth`: 8 suites, 43 tests, 0 failures
 - `:core:database`: 2 suites, 6 tests, 0 failures
-- `:core:domain`: 1 suite, 2 tests, 0 failures
+- `:core:domain`: 2 suites, 7 tests, 0 failures
 - `:app`: 1 suite, 2 tests, 0 failures
-- **Total:** **22 suites, 115 unit tests passing (0 failures, 0 errors)**
+- **Total:** **24 suites, 127 unit tests passing (0 failures, 0 errors)**

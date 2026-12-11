@@ -19,4 +19,16 @@ interface MessageDao {
 
     @Query("UPDATE messages SET deliveryStatus = :status WHERE meshMessageId = :meshMessageId")
     suspend fun updateDeliveryStatusByMeshId(meshMessageId: String, status: String)
+
+    @Query(
+        "UPDATE messages SET deliveryStatus = 'RELAYED' " +
+            "WHERE meshMessageId = :meshMessageId AND deliveryStatus = 'QUEUED'"
+    )
+    suspend fun markRelayedIfQueued(meshMessageId: String)
+
+    @Query(
+        "UPDATE messages SET deliveryStatus = 'FAILED' " +
+            "WHERE meshMessageId = :meshMessageId AND deliveryStatus != 'DELIVERED'"
+    )
+    suspend fun markFailedIfNotDelivered(meshMessageId: String)
 }

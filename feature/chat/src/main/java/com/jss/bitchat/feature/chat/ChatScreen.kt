@@ -61,6 +61,7 @@ import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatEpochTime
 import com.jss.bitchat.core.ui.theme.AlertRed
+import com.jss.bitchat.core.ui.theme.AlertRedContainer
 import com.jss.bitchat.core.ui.theme.CampusSecondary
 import com.jss.bitchat.core.ui.theme.LiveGreen
 import com.jss.bitchat.core.ui.theme.avatarPaletteFor
@@ -92,6 +93,8 @@ fun ChatScreen(
         ConversationThreadView(
             conversation = activeConversation,
             messages = state.messages,
+            errorBanner = state.errorBanner,
+            onDismissError = viewModel::dismissError,
             onBack = { viewModel.selectConversation(null) },
             onSend = viewModel::sendMessage
         )
@@ -307,6 +310,8 @@ private fun ConversationRow(
 private fun ConversationThreadView(
     conversation: CampusConversation,
     messages: List<CampusMessage>,
+    errorBanner: String?,
+    onDismissError: () -> Unit,
     onBack: () -> Unit,
     onSend: (String) -> Unit
 ) {
@@ -373,6 +378,26 @@ private fun ConversationThreadView(
 
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column {
+                if (errorBanner != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(AlertRedContainer)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = errorBanner,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AlertRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onDismissError) {
+                            Text("OK", color = AlertRed)
+                        }
+                    }
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Row(
                     modifier = Modifier

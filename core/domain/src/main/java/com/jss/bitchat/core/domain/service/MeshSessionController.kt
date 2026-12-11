@@ -108,6 +108,16 @@ class MeshSessionController @Inject constructor(
         return BleCapabilities(context).evaluatePrecondition()
     }
 
+    /**
+     * Checks BLE permissions, Bluetooth adapter state, and Location services
+     * without launching the foreground service. Returns true only when ready to start.
+     */
+    fun ensureReadyOrUpdateState(): Boolean {
+        val precondition = refreshCapabilities() ?: return true
+        applyStartFailure(precondition)
+        return false
+    }
+
     fun missingPermissions(): List<String> = BlePermissions.missingPermissions(context)
 
     suspend fun getOrCreateLocalPeerId(): PeerId {
@@ -246,6 +256,18 @@ class MeshSessionController @Inject constructor(
                         recordDiagnostic("REJECT", event.reason)
                     is MeshEvent.MessageDeliveryFailed ->
                         recordDiagnostic("TX_FAIL", "Delivery failed for ${event.messageId.toString().take(8)}: ${event.reason}")
+                }
+            }
+        }
+
+        scope.launch {
+            activeEngine.connectionManager.advertiseState.collect { advState ->
+                if (advState is com.jss.bitchat.core.bluetooth.BleAdvertiseState.Failed) {
+                    val current = _state.value
+                    if (current is MeshSessionState.Running) {
+                        _state.value = current.copy(canAdvertise = false)
+                    }
+                    recordDiagnostic("ADV_FAIL", advState.reason)
                 }
             }
         }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
@@ -33,17 +34,68 @@ class MeshForegroundService : Service() {
     @Inject
     lateinit var session: MeshSessionController
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateJob: Job? = null
+    private var startJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                // Must call startForeground synchronously inside onStartCommand before any stopSelf().
+                startForegroundCompat(buildNotification(MeshSessionState.Starting))
+                ensureStateCollector()
+
+                if (startJob?.isActive != true) {
+                    startJob = serviceScope.launch {
+                        val started = session.start()
+                        if (!started) {
+                            stopForegroundCompat()
+                            stopSelf()
+                        }
+                    }
+                }
+            }
+
+            ACTION_STOP -> {
+                startJob?.cancel()
+                serviceScope.launch { session.stop() }
+                stopForegroundCompat()
+                stopSelf()
+            }
+
+            else -> {
+                // If restarted by the system via startForegroundService, satisfy foreground
+                // contract briefly before shutting down cleanly.
+                try {
+                    startForegroundCompat(buildNotification(MeshSessionState.Stopped))
+                    stopForegroundCompat()
+                } catch (_: SecurityException) {
+                    // Permission revoked before OS restart.
+                }
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun ensureStateCollector() {
+        if (stateJob?.isActive == true) return
         stateJob = serviceScope.launch {
-            session.state.collect { state ->
+            var sawActiveSession = false
+            // Drop the initial Stopped emission so onStartCommand isn't cancelled before start() runs.
+            session.state.drop(1).collect { state ->
                 when (state) {
-                    MeshSessionState.Starting,
+                    MeshSessionState.Starting -> {
+                        getSystemService(NotificationManager::class.java)
+                            .notify(NOTIFICATION_ID, buildNotification(state))
+                    }
                     is MeshSessionState.Running -> {
+                        sawActiveSession = true
                         getSystemService(NotificationManager::class.java)
                             .notify(NOTIFICATION_ID, buildNotification(state))
                     }
@@ -52,41 +104,19 @@ class MeshForegroundService : Service() {
                     is MeshSessionState.PermissionRequired,
                     is MeshSessionState.Failed,
                     MeshSessionState.Stopped -> {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        if (sawActiveSession) {
+                            stopForegroundCompat()
+                            stopSelf()
+                        }
                     }
                 }
             }
         }
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> {
-                startForegroundCompat(buildNotification(MeshSessionState.Starting))
-                serviceScope.launch {
-                    if (!session.start()) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                    }
-                }
-            }
-
-            ACTION_STOP -> {
-                serviceScope.launch { session.stop() }
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-
-            else -> {
-                stopSelf()
-            }
-        }
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         stateJob?.cancel()
+        startJob?.cancel()
         serviceScope.cancel()
         runBlocking {
             val current = session.state.value
@@ -109,6 +139,10 @@ class MeshForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+    private fun stopForegroundCompat() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     private fun createNotificationChannel() {

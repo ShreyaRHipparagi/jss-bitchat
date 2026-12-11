@@ -32,7 +32,8 @@ data class ChatUiState(
     val messages: List<CampusMessage> = emptyList(),
     val filter: ChatFilter = ChatFilter.ALL,
     val searchQuery: String = "",
-    val showCreateGroupDialog: Boolean = false
+    val showCreateGroupDialog: Boolean = false,
+    val errorBanner: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -45,6 +46,7 @@ class ChatViewModel @Inject constructor(
     private val filter = MutableStateFlow(ChatFilter.ALL)
     private val searchQuery = MutableStateFlow("")
     private val showCreateGroup = MutableStateFlow(false)
+    private val errorBanner = MutableStateFlow<String?>(null)
 
     private val selectedMessages = selectedConversationId.flatMapLatest { id ->
         if (id == null) flowOf(emptyList()) else repository.observeMessages(id)
@@ -57,7 +59,8 @@ class ChatViewModel @Inject constructor(
         selectedMessages,
         filter,
         searchQuery,
-        showCreateGroup
+        showCreateGroup,
+        errorBanner
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val allConversations = values[0] as List<CampusConversation>
@@ -69,6 +72,7 @@ class ChatViewModel @Inject constructor(
         val currentFilter = values[4] as ChatFilter
         val query = values[5] as String
         val createDialog = values[6] as Boolean
+        val banner = values[7] as String?
 
         val filtered = allConversations.filter { conv ->
             val matchesFilter = when (currentFilter) {
@@ -90,7 +94,8 @@ class ChatViewModel @Inject constructor(
             messages = threadMessages,
             filter = currentFilter,
             searchQuery = query,
-            showCreateGroupDialog = createDialog
+            showCreateGroupDialog = createDialog,
+            errorBanner = banner
         )
     }.stateIn(
         scope = viewModelScope,
@@ -138,10 +143,16 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun dismissError() {
+        errorBanner.value = null
+    }
+
     fun sendMessage(body: String) {
         val id = selectedConversationId.value ?: return
         viewModelScope.launch {
-            repository.sendMessage(id, body)
+            repository.sendMessage(id, body).onFailure { err ->
+                errorBanner.value = err.message ?: "Could not send message"
+            }
         }
     }
 }
