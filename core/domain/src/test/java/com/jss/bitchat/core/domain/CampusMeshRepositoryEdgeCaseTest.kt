@@ -319,6 +319,29 @@ class CampusMeshRepositoryEdgeCaseTest {
     }
 
     @Test
+    fun `group broadcast marks RELAYED when peers connected and informs when zero peers`(): Unit = runBlocking {
+        val roomId = repository.createGroupConversation("ISE Broadcast Room", "Dept")
+        val meshMsgId1 = ByteArrayKey(PacketIdGenerator().generateId())
+        val meshMsgId2 = ByteArrayKey(PacketIdGenerator().generateId())
+
+        meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, emptySet())
+        coEvery { sessionController.sendBroadcast(any()) } returns meshMsgId1
+        repository.sendMessage(roomId, "No peers yet")
+
+        val msgNoPeers = repository.observeMessages(roomId).first().last()
+        assertThat(msgNoPeers.deliveryStatus).isEqualTo(DeliveryStatus.QUEUED)
+        assertThat(msgNoPeers.relayNote).contains("waiting for nearby BLE peer")
+
+        meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, setOf(remotePeerId))
+        coEvery { sessionController.sendBroadcast(any()) } returns meshMsgId2
+        repository.sendMessage(roomId, "Hello connected mesh")
+
+        val msgWithPeer = repository.observeMessages(roomId).first().last()
+        assertThat(msgWithPeer.deliveryStatus).isEqualTo(DeliveryStatus.RELAYED)
+        assertThat(msgWithPeer.relayNote).contains("1 peer")
+    }
+
+    @Test
     fun `stopping mesh marks all connected peers offline`(): Unit = runBlocking {
         meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, setOf(remotePeerId))
         linkEventsFlow.emit(LinkEvent.Connected(remotePeerId))

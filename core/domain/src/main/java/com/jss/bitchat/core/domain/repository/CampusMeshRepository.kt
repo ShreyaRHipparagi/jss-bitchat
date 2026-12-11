@@ -203,7 +203,20 @@ class CampusMeshRepository @Inject constructor(
             }
         }.getOrNull()
 
-        val status = DeliveryStatus.QUEUED
+        val runningState = sessionController.state.value as? MeshSessionState.Running
+        val connectedCount = runningState?.readyPeers?.size ?: 0
+        val status = when {
+            meshMsgId == null -> DeliveryStatus.QUEUED
+            isBroadcast && connectedCount > 0 -> DeliveryStatus.RELAYED
+            else -> DeliveryStatus.QUEUED
+        }
+        val relayNote = when {
+            runningState == null -> "Saved offline · start BLE mesh to send"
+            meshMsgId == null -> "Mesh starting · saved locally"
+            connectedCount == 0 -> "Mesh active · waiting for nearby BLE peer to connect"
+            isBroadcast -> "Broadcast flooded to $connectedCount peer(s)"
+            else -> null
+        }
 
         messageDao.upsert(
             MessageEntity(
@@ -215,7 +228,7 @@ class CampusMeshRepository @Inject constructor(
                 isFromMe = true,
                 body = trimmed,
                 deliveryStatus = status.wireValue,
-                relayNote = if (meshMsgId == null) "Saved offline · start BLE mesh to send" else null,
+                relayNote = relayNote,
                 sentAtEpochMs = now
             )
         )
