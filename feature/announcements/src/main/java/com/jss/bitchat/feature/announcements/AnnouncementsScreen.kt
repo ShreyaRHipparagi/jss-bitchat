@@ -1,0 +1,226 @@
+package com.jss.bitchat.feature.announcements
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jss.bitchat.core.domain.model.CampusAnnouncement
+import com.jss.bitchat.core.ui.components.CampusTagChip
+import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
+import com.jss.bitchat.core.ui.components.PeerAvatar
+import com.jss.bitchat.core.ui.components.SectionCard
+import com.jss.bitchat.core.ui.components.formatEpochTime
+
+private val ANNOUNCEMENT_TAGS = listOf("All", "Department", "Academic", "Campus Update", "Emergency", "Community")
+
+@Composable
+fun AnnouncementsScreen(
+    viewModel: AnnouncementsViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    if (state.showCreateDialog) {
+        CreateAnnouncementDialog(
+            onDismiss = viewModel::closeCreateDialog,
+            onPublish = viewModel::publish
+        )
+    }
+
+    Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = viewModel::openCreateDialog,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Icon(Icons.Outlined.Campaign, contentDescription = "Broadcast announcement")
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text(
+                    text = "Department & Campus Broadcasts",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "Role-tagged announcements propagated across JSSATE via multi-hop BLE flooding.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ANNOUNCEMENT_TAGS) { tag ->
+                        FilterChip(
+                            selected = state.selectedTag == tag,
+                            onClick = { viewModel.selectTag(tag) },
+                            label = { Text(tag) }
+                        )
+                    }
+                }
+            }
+
+            if (state.announcements.isEmpty()) {
+                item {
+                    EmptyPlaceholderCard(
+                        title = "No announcements in this category",
+                        subtitle = "Tap the broadcast icon to publish a department or emergency announcement over BLE mesh."
+                    )
+                }
+            } else {
+                items(state.announcements, key = { it.id }) { item ->
+                    AnnouncementCard(item)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnnouncementCard(item: CampusAnnouncement) {
+    val bg = if (item.featured) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    SectionCard(containerColor = bg) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CampusTagChip(
+                    text = item.tag,
+                    warm = item.tag.equals("Emergency", ignoreCase = true) ||
+                        item.tag.equals("Department", ignoreCase = true)
+                )
+                Text(
+                    text = formatEpochTime(item.createdAtEpochMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(text = item.title, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = item.body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PeerAvatar(name = item.authorName, size = 26.dp)
+                Text(
+                    text = "${item.authorName} · ${item.authorRole}",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateAnnouncementDialog(
+    onDismiss: () -> Unit,
+    onPublish: (tag: String, title: String, body: String, featured: Boolean) -> Unit
+) {
+    val tags = ANNOUNCEMENT_TAGS.drop(1)
+    var selectedTag by remember { mutableStateOf("Department") }
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    var featured by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Campus Broadcast") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(tags) { tag ->
+                        FilterChip(
+                            selected = selectedTag == tag,
+                            onClick = { selectedTag = tag },
+                            label = { Text(tag) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Headline") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    label = { Text("Announcement Message") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = featured, onCheckedChange = { featured = it })
+                    Text("Pin as featured broadcast", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onPublish(selectedTag, title, body, featured) },
+                enabled = title.isNotBlank() && body.isNotBlank()
+            ) {
+                Text("Broadcast")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

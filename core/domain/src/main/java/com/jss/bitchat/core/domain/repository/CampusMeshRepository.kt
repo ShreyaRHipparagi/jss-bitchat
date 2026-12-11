@@ -1,0 +1,1015 @@
+package com.jss.bitchat.core.domain.repository
+
+import android.content.Context
+import android.util.Base64
+import com.jss.bitchat.core.database.LocalUserProfile
+import com.jss.bitchat.core.database.UserProfileStore
+import com.jss.bitchat.core.database.dao.AnnouncementDao
+import com.jss.bitchat.core.database.dao.ConversationDao
+import com.jss.bitchat.core.database.dao.FileTransferDao
+import com.jss.bitchat.core.database.dao.MessageDao
+import com.jss.bitchat.core.database.dao.PeerDao
+import com.jss.bitchat.core.database.dao.SharedNoteDao
+import com.jss.bitchat.core.database.entity.AnnouncementEntity
+import com.jss.bitchat.core.database.entity.ConversationEntity
+import com.jss.bitchat.core.database.entity.FileTransferEntity
+import com.jss.bitchat.core.database.entity.MessageEntity
+import com.jss.bitchat.core.database.entity.PeerEntity
+import com.jss.bitchat.core.database.entity.SharedNoteEntity
+import com.jss.bitchat.core.domain.model.CampusAnnouncement
+import com.jss.bitchat.core.domain.model.CampusConversation
+import com.jss.bitchat.core.domain.model.CampusFileTransfer
+import com.jss.bitchat.core.domain.model.CampusMessage
+import com.jss.bitchat.core.domain.model.CampusPeer
+import com.jss.bitchat.core.domain.model.CampusSharedNote
+import com.jss.bitchat.core.domain.model.DeliveryStatus
+import com.jss.bitchat.core.domain.model.MeshDiagnosticEntry
+import com.jss.bitchat.core.domain.model.TransferDirection
+import com.jss.bitchat.core.domain.model.TransferStatus
+import com.jss.bitchat.core.domain.service.MeshSessionController
+import com.jss.bitchat.core.domain.service.MeshSessionState
+import com.jss.bitchat.core.mesh.LinkEvent
+import com.jss.bitchat.core.mesh.MeshEvent
+import com.jss.bitchat.core.mesh.PeerId
+import com.jss.bitchat.core.protocol.AppPayload
+import com.jss.bitchat.core.protocol.AppPayloadCodec
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.max
+
+@Singleton
+class CampusMeshRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val sessionController: MeshSessionController,
+    private val userProfileStore: UserProfileStore,
+    private val peerDao: PeerDao,
+    private val conversationDao: ConversationDao,
+    private val messageDao: MessageDao,
+    private val announcementDao: AnnouncementDao,
+    private val sharedNoteDao: SharedNoteDao,
+    private val fileTransferDao: FileTransferDao
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val incomingChunks = ConcurrentHashMap<String, ConcurrentHashMap<Int, ByteArray>>()
+
+    val meshState: StateFlow<MeshSessionState> = sessionController.state
+    val isBluetoothEnabled: StateFlow<Boolean> = sessionController.isBluetoothEnabled
+    val localPeerId: StateFlow<PeerId?> = sessionController.localPeerId
+    val diagnostics: StateFlow<List<MeshDiagnosticEntry>> = sessionController.diagnostics
+    val userProfile: Flow<LocalUserProfile> = userProfileStore.profile
+
+    val peers: Flow<List<CampusPeer>> = peerDao.observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val conversations: Flow<List<CampusConversation>> = conversationDao.observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val totalUnreadCount: Flow<Int> = conversationDao.observeTotalUnread()
+
+    val announcements: Flow<List<CampusAnnouncement>> = announcementDao.observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val sharedNotes: Flow<List<CampusSharedNote>> = sharedNoteDao.observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val fileTransfers: Flow<List<CampusFileTransfer>> = fileTransferDao.observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    init {
+        scope.launch {
+            seedCampusWorkspaceOnce()
+        }
+        observeMeshCallbacks()
+    }
+
+    fun observeMessages(conversationId: String): Flow<List<CampusMessage>> {
+        return messageDao.observeByConversation(conversationId).map { list ->
+            list.map { it.toDomain() }
+        }
+    }
+
+    suspend fun markConversationRead(conversationId: String) {
+        conversationDao.clearUnread(conversationId)
+    }
+
+    suspend fun updateProfile(displayName: String, department: String, role: String) {
+        userProfileStore.updateProfile(displayName, department, role)
+        broadcastOwnPresence()
+    }
+
+    suspend fun startDirectConversation(peer: CampusPeer): String {
+        val convId = directConversationId(peer.peerId)
+        val existing = conversationDao.findById(convId)
+        if (existing == null) {
+            conversationDao.upsert(
+                ConversationEntity(
+                    id = convId,
+                    title = peer.displayName,
+                    subtitle = "${peer.department} · ${peer.role}",
+                    isGroup = false,
+                    peerId = peer.peerId,
+                    memberCount = 2,
+                    unreadCount = 0,
+                    lastMessagePreview = "Direct BLE encrypted chat ready",
+                    relaySummary = if (peer.hopCount <= 1) "Direct BLE link" else "${peer.hopCount} mesh hops",
+                    lastActivityEpochMs = System.currentTimeMillis()
+                )
+            )
+        }
+        return convId
+    }
+
+    suspend fun createGroupConversation(title: String, subtitle: String = "Campus group"): String {
+        val cleanTitle = title.trim().ifBlank { "Campus Group" }
+        val roomId = "room-${UUID.randomUUID().toString().take(8)}"
+        val now = System.currentTimeMillis()
+        conversationDao.upsert(
+            ConversationEntity(
+                id = roomId,
+                title = cleanTitle,
+                subtitle = subtitle.trim().ifBlank { "Multi-hop mesh channel" },
+                isGroup = true,
+                peerId = null,
+                memberCount = 1,
+                unreadCount = 0,
+                lastMessagePreview = "Channel created",
+                relaySummary = "Controlled flooding · TTL 5",
+                lastActivityEpochMs = now
+            )
+        )
+        return roomId
+    }
+
+    suspend fun sendMessage(conversationId: String, body: String): Result<Unit> {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("Message cannot be empty"))
+
+        val conv = conversationDao.findById(conversationId)
+            ?: return Result.failure(IllegalStateException("Conversation not found"))
+        val profile = userProfileStore.currentProfile()
+        val localId = sessionController.getOrCreateLocalPeerId().value
+        val now = System.currentTimeMillis()
+        val clientMsgId = UUID.randomUUID().toString()
+
+        val targetPeerId = conv.peerId
+        val isBroadcast = conv.isGroup || targetPeerId == null
+
+        val payload = if (isBroadcast) {
+            AppPayload.GroupText(
+                clientMessageId = clientMsgId,
+                roomId = conv.id,
+                roomName = conv.title,
+                senderName = profile.displayName,
+                senderRole = profile.role,
+                body = trimmed,
+                sentAtEpochMs = now
+            )
+        } else {
+            AppPayload.DirectText(
+                clientMessageId = clientMsgId,
+                senderName = profile.displayName,
+                senderRole = profile.role,
+                body = trimmed,
+                sentAtEpochMs = now
+            )
+        }
+
+        val meshMsgId = runCatching {
+            if (isBroadcast) {
+                sessionController.sendBroadcast(payload)
+            } else {
+                sessionController.sendDirect(PeerId(targetPeerId!!), payload)
+            }
+        }.getOrNull()
+
+        val status = DeliveryStatus.QUEUED
+
+        messageDao.upsert(
+            MessageEntity(
+                id = clientMsgId,
+                meshMessageId = meshMsgId?.toString() ?: clientMsgId,
+                conversationId = conv.id,
+                senderPeerId = localId,
+                senderName = profile.displayName,
+                isFromMe = true,
+                body = trimmed,
+                deliveryStatus = status.wireValue,
+                relayNote = if (meshMsgId == null) "Saved offline · start BLE mesh to send" else null,
+                sentAtEpochMs = now
+            )
+        )
+
+        conversationDao.upsert(
+            conv.copy(
+                lastMessagePreview = trimmed,
+                lastActivityEpochMs = now
+            )
+        )
+        return Result.success(Unit)
+    }
+
+    suspend fun publishAnnouncement(
+        tag: String,
+        title: String,
+        body: String,
+        featured: Boolean = false
+    ): Result<Unit> {
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        if (cleanTitle.isEmpty() || cleanBody.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Title and message are required"))
+        }
+
+        val profile = userProfileStore.currentProfile()
+        val localId = sessionController.getOrCreateLocalPeerId().value
+        val now = System.currentTimeMillis()
+        val id = "ann-${UUID.randomUUID().toString().take(8)}"
+
+        announcementDao.upsert(
+            AnnouncementEntity(
+                id = id,
+                tag = tag,
+                title = cleanTitle,
+                body = cleanBody,
+                authorName = profile.displayName,
+                authorRole = profile.role,
+                authorPeerId = localId,
+                featured = featured,
+                createdAtEpochMs = now
+            )
+        )
+
+        runCatching {
+            sessionController.sendBroadcast(
+                AppPayload.AnnouncementBroadcast(
+                    announcementId = id,
+                    tag = tag,
+                    title = cleanTitle,
+                    body = cleanBody,
+                    authorName = profile.displayName,
+                    authorRole = profile.role,
+                    featured = featured,
+                    sentAtEpochMs = now
+                )
+            )
+        }
+
+        return Result.success(Unit)
+    }
+
+    suspend fun publishSharedNote(
+        category: String,
+        title: String,
+        description: String,
+        content: String
+    ): Result<Unit> {
+        val cleanTitle = title.trim()
+        val cleanContent = content.trim()
+        if (cleanTitle.isEmpty() || cleanContent.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Title and note content are required"))
+        }
+
+        val cleanDesc = description.trim().ifBlank { cleanContent.take(100) }
+        val profile = userProfileStore.currentProfile()
+        val localId = sessionController.getOrCreateLocalPeerId().value
+        val now = System.currentTimeMillis()
+        val id = "note-${UUID.randomUUID().toString().take(8)}"
+        val sizeBytes = cleanContent.toByteArray(Charsets.UTF_8).size.toLong()
+
+        sharedNoteDao.upsert(
+            SharedNoteEntity(
+                id = id,
+                category = category,
+                title = cleanTitle,
+                description = cleanDesc,
+                content = cleanContent,
+                authorName = profile.displayName,
+                authorPeerId = localId,
+                sizeBytes = sizeBytes,
+                availableOffline = true,
+                createdAtEpochMs = now
+            )
+        )
+
+        runCatching {
+            sessionController.sendBroadcast(
+                AppPayload.SharedNoteBroadcast(
+                    noteId = id,
+                    category = category,
+                    title = cleanTitle,
+                    description = cleanDesc,
+                    content = cleanContent,
+                    authorName = profile.displayName,
+                    sizeBytes = sizeBytes,
+                    sentAtEpochMs = now
+                )
+            )
+        }
+
+        return Result.success(Unit)
+    }
+
+    suspend fun sendFileToPeer(
+        peerId: String,
+        peerName: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Result<Unit> {
+        if (bytes.size.toLong() > AppPayloadCodec.MAX_INLINE_BLE_FILE_BYTES) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "File exceeds 64 KiB BLE mesh limit (${bytes.size / 1024} KiB). Compress or share a smaller study file."
+                )
+            )
+        }
+
+        val profile = userProfileStore.currentProfile()
+        val transferId = "tx-${UUID.randomUUID().toString().take(10)}"
+        val now = System.currentTimeMillis()
+        val chunkSize = AppPayloadCodec.FILE_CHUNK_RAW_BYTES
+        val totalChunks = max(1, (bytes.size + chunkSize - 1) / chunkSize)
+        val destination = PeerId(peerId)
+
+        val isMeshActive = sessionController.state.value is MeshSessionState.Running
+        val initialStatus = if (isMeshActive) TransferStatus.TRANSFERRING else TransferStatus.WAITING
+
+        fileTransferDao.upsert(
+            FileTransferEntity(
+                id = transferId,
+                direction = TransferDirection.OUTGOING.wireValue,
+                peerId = peerId,
+                peerName = peerName,
+                fileName = fileName,
+                mimeType = mimeType,
+                sizeBytes = bytes.size.toLong(),
+                localPath = null,
+                status = initialStatus.wireValue,
+                progressPercent = if (isMeshActive) 5 else 0,
+                totalChunks = totalChunks,
+                receivedChunks = 0,
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now
+            )
+        )
+
+        if (!isMeshActive) {
+            return Result.success(Unit)
+        }
+
+        sessionController.sendDirect(
+            destination,
+            AppPayload.FileOffer(
+                transferId = transferId,
+                fileName = fileName,
+                mimeType = mimeType,
+                sizeBytes = bytes.size.toLong(),
+                totalChunks = totalChunks,
+                senderName = profile.displayName,
+                sentAtEpochMs = now
+            )
+        )
+
+        for (index in 0 until totalChunks) {
+            val start = index * chunkSize
+            val end = minOf(bytes.size, start + chunkSize)
+            val slice = bytes.copyOfRange(start, end)
+            val encoded = Base64.encodeToString(slice, Base64.NO_WRAP)
+
+            sessionController.sendDirect(
+                destination,
+                AppPayload.FileChunk(
+                    transferId = transferId,
+                    chunkIndex = index,
+                    totalChunks = totalChunks,
+                    dataBase64 = encoded
+                )
+            )
+
+            val percent = (((index + 1) * 100) / totalChunks).coerceIn(1, 100)
+            fileTransferDao.findById(transferId)?.let { existing ->
+                fileTransferDao.upsert(
+                    existing.copy(
+                        receivedChunks = index + 1,
+                        progressPercent = percent,
+                        status = if (index + 1 == totalChunks) {
+                            TransferStatus.COMPLETED.wireValue
+                        } else {
+                            TransferStatus.TRANSFERRING.wireValue
+                        },
+                        updatedAtEpochMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
+        return Result.success(Unit)
+    }
+
+    suspend fun acceptTransfer(transferId: String) {
+        val existing = fileTransferDao.findById(transferId) ?: return
+        fileTransferDao.upsert(
+            existing.copy(
+                status = if (existing.receivedChunks >= existing.totalChunks) {
+                    TransferStatus.COMPLETED.wireValue
+                } else {
+                    TransferStatus.TRANSFERRING.wireValue
+                },
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+        runCatching {
+            sessionController.sendDirect(
+                PeerId(existing.peerId),
+                AppPayload.FileTransferDecision(
+                    transferId = transferId,
+                    accepted = true,
+                    completed = existing.receivedChunks >= existing.totalChunks
+                )
+            )
+        }
+    }
+
+    suspend fun declineTransfer(transferId: String) {
+        val existing = fileTransferDao.findById(transferId) ?: return
+        incomingChunks.remove(transferId)
+        fileTransferDao.upsert(
+            existing.copy(
+                status = TransferStatus.DECLINED.wireValue,
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+        runCatching {
+            sessionController.sendDirect(
+                PeerId(existing.peerId),
+                AppPayload.FileTransferDecision(
+                    transferId = transferId,
+                    accepted = false,
+                    completed = false
+                )
+            )
+        }
+    }
+
+    suspend fun clearFinishedTransfers() {
+        fileTransferDao.clearFinished()
+    }
+
+    private fun observeMeshCallbacks() {
+        scope.launch {
+            sessionController.linkEvents.collect { event ->
+                val now = System.currentTimeMillis()
+                when (event) {
+                    is LinkEvent.Connected -> {
+                        val id = event.peerId.value
+                        val existing = peerDao.findById(id)
+                        peerDao.upsert(
+                            existing?.copy(isOnline = true, lastSeenEpochMs = now)
+                                ?: PeerEntity(
+                                    peerId = id,
+                                    displayName = "Peer ${id.take(6).uppercase()}",
+                                    department = "JSSATE Campus",
+                                    role = "Mesh Node",
+                                    campus = "JSSATE Bengaluru",
+                                    isOnline = true,
+                                    rssi = -62,
+                                    signalBars = 4,
+                                    hopCount = 1,
+                                    lastSeenEpochMs = now
+                                )
+                        )
+                        broadcastOwnPresence(target = event.peerId)
+                    }
+
+                    is LinkEvent.Disconnected -> {
+                        peerDao.updateOnlineStatus(event.peerId.value, online = false, seenAtMs = now)
+                    }
+
+                    is LinkEvent.Failed -> Unit
+                }
+            }
+        }
+
+        scope.launch {
+            sessionController.meshEvents.collect { event ->
+                when (event) {
+                    is MeshEvent.MessageDelivered -> handleInboundPayload(event)
+                    is MeshEvent.EndToEndAckReceived -> {
+                        messageDao.updateDeliveryStatusByMeshId(
+                            meshMessageId = event.messageId.toString(),
+                            status = DeliveryStatus.DELIVERED.wireValue
+                        )
+                    }
+                    is MeshEvent.PacketRelayed -> {
+                        messageDao.updateDeliveryStatusByMeshId(
+                            meshMessageId = event.messageId.toString(),
+                            status = DeliveryStatus.RELAYED.wireValue
+                        )
+                    }
+                    is MeshEvent.MessageDeliveryFailed -> {
+                        messageDao.updateDeliveryStatusByMeshId(
+                            meshMessageId = event.messageId.toString(),
+                            status = DeliveryStatus.FAILED.wireValue
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private suspend fun broadcastOwnPresence(target: PeerId? = null) {
+        if (sessionController.state.value !is MeshSessionState.Running) return
+        val profile = userProfileStore.currentProfile()
+        val payload = AppPayload.PeerPresence(
+            displayName = profile.displayName,
+            department = profile.department,
+            role = profile.role,
+            campus = profile.campus,
+            sentAtEpochMs = System.currentTimeMillis()
+        )
+        runCatching {
+            if (target != null) {
+                sessionController.sendDirect(target, payload)
+            } else {
+                sessionController.sendBroadcast(payload)
+            }
+        }
+    }
+
+    private suspend fun handleInboundPayload(event: MeshEvent.MessageDelivered) {
+        val now = System.currentTimeMillis()
+        val sourceId = event.source.value
+        val decoded = AppPayloadCodec.decode(event.packet.payload, fallbackTimestampMs = now)
+
+        when (decoded) {
+            is AppPayload.PeerPresence -> {
+                val existing = peerDao.findById(sourceId)
+                peerDao.upsert(
+                    PeerEntity(
+                        peerId = sourceId,
+                        displayName = decoded.displayName,
+                        department = decoded.department,
+                        role = decoded.role,
+                        campus = decoded.campus,
+                        isOnline = true,
+                        rssi = existing?.rssi ?: -60,
+                        signalBars = existing?.signalBars ?: 4,
+                        hopCount = existing?.hopCount ?: 1,
+                        lastSeenEpochMs = now
+                    )
+                )
+                val convId = directConversationId(sourceId)
+                conversationDao.findById(convId)?.let { conv ->
+                    conversationDao.upsert(
+                        conv.copy(
+                            title = decoded.displayName,
+                            subtitle = "${decoded.department} · ${decoded.role}"
+                        )
+                    )
+                }
+            }
+
+            is AppPayload.DirectText -> {
+                val convId = directConversationId(sourceId)
+                val peer = peerDao.findById(sourceId)
+                val existingConv = conversationDao.findById(convId)
+                conversationDao.upsert(
+                    ConversationEntity(
+                        id = convId,
+                        title = decoded.senderName.ifBlank { peer?.displayName ?: "Peer ${sourceId.take(6)}" },
+                        subtitle = peer?.let { "${it.department} · ${it.role}" } ?: decoded.senderRole,
+                        isGroup = false,
+                        peerId = sourceId,
+                        memberCount = 2,
+                        unreadCount = (existingConv?.unreadCount ?: 0) + 1,
+                        lastMessagePreview = decoded.body,
+                        relaySummary = "Delivered via BLE mesh",
+                        lastActivityEpochMs = decoded.sentAtEpochMs
+                    )
+                )
+                messageDao.upsert(
+                    MessageEntity(
+                        id = decoded.clientMessageId,
+                        meshMessageId = event.messageId.toString(),
+                        conversationId = convId,
+                        senderPeerId = sourceId,
+                        senderName = decoded.senderName,
+                        isFromMe = false,
+                        body = decoded.body,
+                        deliveryStatus = DeliveryStatus.DELIVERED.wireValue,
+                        sentAtEpochMs = decoded.sentAtEpochMs
+                    )
+                )
+            }
+
+            is AppPayload.GroupText -> {
+                val existingConv = conversationDao.findById(decoded.roomId)
+                conversationDao.upsert(
+                    ConversationEntity(
+                        id = decoded.roomId,
+                        title = decoded.roomName,
+                        subtitle = existingConv?.subtitle ?: "Campus mesh channel",
+                        isGroup = true,
+                        peerId = null,
+                        memberCount = existingConv?.memberCount ?: 3,
+                        unreadCount = (existingConv?.unreadCount ?: 0) + 1,
+                        lastMessagePreview = "${decoded.senderName}: ${decoded.body}",
+                        relaySummary = "Multi-hop mesh channel",
+                        lastActivityEpochMs = decoded.sentAtEpochMs
+                    )
+                )
+                messageDao.upsert(
+                    MessageEntity(
+                        id = decoded.clientMessageId,
+                        meshMessageId = event.messageId.toString(),
+                        conversationId = decoded.roomId,
+                        senderPeerId = sourceId,
+                        senderName = decoded.senderName,
+                        isFromMe = false,
+                        body = decoded.body,
+                        deliveryStatus = DeliveryStatus.DELIVERED.wireValue,
+                        sentAtEpochMs = decoded.sentAtEpochMs
+                    )
+                )
+            }
+
+            is AppPayload.AnnouncementBroadcast -> {
+                announcementDao.upsert(
+                    AnnouncementEntity(
+                        id = decoded.announcementId,
+                        tag = decoded.tag,
+                        title = decoded.title,
+                        body = decoded.body,
+                        authorName = decoded.authorName,
+                        authorRole = decoded.authorRole,
+                        authorPeerId = sourceId,
+                        featured = decoded.featured,
+                        createdAtEpochMs = decoded.sentAtEpochMs
+                    )
+                )
+            }
+
+            is AppPayload.SharedNoteBroadcast -> {
+                sharedNoteDao.upsert(
+                    SharedNoteEntity(
+                        id = decoded.noteId,
+                        category = decoded.category,
+                        title = decoded.title,
+                        description = decoded.description,
+                        content = decoded.content,
+                        authorName = decoded.authorName,
+                        authorPeerId = sourceId,
+                        sizeBytes = decoded.sizeBytes,
+                        availableOffline = true,
+                        createdAtEpochMs = decoded.sentAtEpochMs
+                    )
+                )
+            }
+
+            is AppPayload.FileOffer -> {
+                incomingChunks[decoded.transferId] = ConcurrentHashMap()
+                fileTransferDao.upsert(
+                    FileTransferEntity(
+                        id = decoded.transferId,
+                        direction = TransferDirection.INCOMING.wireValue,
+                        peerId = sourceId,
+                        peerName = decoded.senderName,
+                        fileName = decoded.fileName,
+                        mimeType = decoded.mimeType,
+                        sizeBytes = decoded.sizeBytes,
+                        localPath = null,
+                        status = TransferStatus.TRANSFERRING.wireValue,
+                        progressPercent = 0,
+                        totalChunks = decoded.totalChunks,
+                        receivedChunks = 0,
+                        createdAtEpochMs = decoded.sentAtEpochMs,
+                        updatedAtEpochMs = now
+                    )
+                )
+            }
+
+            is AppPayload.FileChunk -> {
+                val map = incomingChunks.getOrPut(decoded.transferId) { ConcurrentHashMap() }
+                val raw = Base64.decode(decoded.dataBase64, Base64.NO_WRAP)
+                map[decoded.chunkIndex] = raw
+
+                val receivedCount = map.size
+                val percent = ((receivedCount * 100) / max(1, decoded.totalChunks)).coerceIn(0, 100)
+                val existing = fileTransferDao.findById(decoded.transferId)
+
+                var savedPath: String? = existing?.localPath
+                var status = TransferStatus.TRANSFERRING
+
+                if (receivedCount >= decoded.totalChunks && existing != null) {
+                    val outDir = File(context.filesDir, "received").apply { mkdirs() }
+                    val safeName = existing.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val outFile = File(outDir, "${decoded.transferId}_$safeName")
+                    outFile.outputStream().use { out ->
+                        for (i in 0 until decoded.totalChunks) {
+                            map[i]?.let { out.write(it) }
+                        }
+                    }
+                    savedPath = outFile.absolutePath
+                    status = TransferStatus.COMPLETED
+                    incomingChunks.remove(decoded.transferId)
+
+                    runCatching {
+                        sessionController.sendDirect(
+                            event.source,
+                            AppPayload.FileTransferDecision(
+                                transferId = decoded.transferId,
+                                accepted = true,
+                                completed = true
+                            )
+                        )
+                    }
+                }
+
+                if (existing != null) {
+                    fileTransferDao.upsert(
+                        existing.copy(
+                            receivedChunks = receivedCount,
+                            progressPercent = percent,
+                            localPath = savedPath,
+                            status = status.wireValue,
+                            updatedAtEpochMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+
+            is AppPayload.FileTransferDecision -> {
+                fileTransferDao.findById(decoded.transferId)?.let { existing ->
+                    val newStatus = when {
+                        !decoded.accepted -> TransferStatus.DECLINED
+                        decoded.completed -> TransferStatus.COMPLETED
+                        else -> TransferStatus.TRANSFERRING
+                    }
+                    fileTransferDao.upsert(
+                        existing.copy(
+                            status = newStatus.wireValue,
+                            progressPercent = if (newStatus == TransferStatus.COMPLETED) 100 else existing.progressPercent,
+                            updatedAtEpochMs = now
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun seedCampusWorkspaceOnce() {
+        if (userProfileStore.isSampleSeeded()) return
+        val now = System.currentTimeMillis()
+
+        val peerMaya = "a1b2c3d4e5f60718293a4b5c6d7e8f01"
+        val peerProf = "b2c3d4e5f60718293a4b5c6d7e8f0102"
+        val peerRohan = "c3d4e5f60718293a4b5c6d7e8f010203"
+
+        peerDao.upsertAll(
+            listOf(
+                PeerEntity(
+                    peerId = peerMaya,
+                    displayName = "Maya Iyer",
+                    department = "ISE · Year 3",
+                    role = "CR",
+                    campus = "JSSATE Bengaluru",
+                    isOnline = false,
+                    rssi = -58,
+                    signalBars = 4,
+                    hopCount = 1,
+                    lastSeenEpochMs = now - 120_000L
+                ),
+                PeerEntity(
+                    peerId = peerProf,
+                    displayName = "Dr. Meera Rao",
+                    department = "Information Science",
+                    role = "Faculty",
+                    campus = "JSSATE Bengaluru",
+                    isOnline = false,
+                    rssi = -67,
+                    signalBars = 3,
+                    hopCount = 2,
+                    lastSeenEpochMs = now - 300_000L
+                ),
+                PeerEntity(
+                    peerId = peerRohan,
+                    displayName = "Rohan Kulkarni",
+                    department = "CSE · Year 2",
+                    role = "Student",
+                    campus = "JSSATE Bengaluru",
+                    isOnline = false,
+                    rssi = -71,
+                    signalBars = 3,
+                    hopCount = 2,
+                    lastSeenEpochMs = now - 480_000L
+                )
+            )
+        )
+
+        conversationDao.upsertAll(
+            listOf(
+                ConversationEntity(
+                    id = "room-ise-general",
+                    title = "ISE Campus General",
+                    subtitle = "Department multi-hop channel",
+                    isGroup = true,
+                    peerId = null,
+                    memberCount = 14,
+                    unreadCount = 1,
+                    lastMessagePreview = "Welcome to JSS BitChat offline BLE mesh!",
+                    relaySummary = "Controlled flooding · TTL 5",
+                    lastActivityEpochMs = now - 60_000L
+                ),
+                ConversationEntity(
+                    id = directConversationId(peerMaya),
+                    title = "Maya Iyer",
+                    subtitle = "ISE · Year 3 · CR",
+                    isGroup = false,
+                    peerId = peerMaya,
+                    memberCount = 2,
+                    unreadCount = 0,
+                    lastMessagePreview = "Tap Start Mesh on two phones to chat live over BLE",
+                    relaySummary = "Direct or multi-hop relay",
+                    lastActivityEpochMs = now - 180_000L
+                )
+            )
+        )
+
+        messageDao.upsert(
+            MessageEntity(
+                id = "seed-msg-1",
+                meshMessageId = "seed-msg-1",
+                conversationId = "room-ise-general",
+                senderPeerId = peerMaya,
+                senderName = "Maya Iyer",
+                isFromMe = false,
+                body = "Welcome to JSS BitChat! Enable Bluetooth and start the mesh to discover nearby JSSATE phones without internet.",
+                deliveryStatus = DeliveryStatus.DELIVERED.wireValue,
+                relayNote = "Campus sample message",
+                sentAtEpochMs = now - 60_000L
+            )
+        )
+
+        announcementDao.upsertAll(
+            listOf(
+                AnnouncementEntity(
+                    id = "seed-ann-1",
+                    tag = "Department",
+                    title = "ISE Project Demo — Offline BLE Mesh Verification",
+                    body = "Ensure Bluetooth is enabled on both test phones. Broadcasts propagate up to 5 hops without Wi-Fi or mobile data.",
+                    authorName = "Dr. Meera Rao",
+                    authorRole = "Faculty",
+                    authorPeerId = peerProf,
+                    featured = true,
+                    createdAtEpochMs = now - 90_000L
+                ),
+                AnnouncementEntity(
+                    id = "seed-ann-2",
+                    tag = "Academic",
+                    title = "Data Structures & Algorithms Lab Slot Updated",
+                    body = "Batch B2 shifts to Main Block Lab 3 from 2:00 PM to 4:00 PM.",
+                    authorName = "Maya Iyer",
+                    authorRole = "CR",
+                    authorPeerId = peerMaya,
+                    featured = false,
+                    createdAtEpochMs = now - 600_000L
+                )
+            )
+        )
+
+        sharedNoteDao.upsertAll(
+            listOf(
+                SharedNoteEntity(
+                    id = "seed-note-1",
+                    category = "ISE / CS",
+                    title = "BLE GATT & Multi-Hop Flooding Cheat Sheet",
+                    description = "76-byte binary header, 4096-byte packet budget, TTL decrement & DuplicateCache.",
+                    content = "1. Every packet carries a 16-byte packetId and 16-byte messageId.\n2. Intermediate relays decrement TTL by 1 and never forward back to the ingress peer.\n3. End-to-end ACK confirms destination delivery independently of local BLE hop writes.",
+                    authorName = "Maya Iyer",
+                    authorPeerId = peerMaya,
+                    sizeBytes = 248L,
+                    availableOffline = true,
+                    createdAtEpochMs = now - 120_000L
+                ),
+                SharedNoteEntity(
+                    id = "seed-note-2",
+                    category = "Mathematics",
+                    title = "Graph Theory — BFS Flooding & Diameter Bounds",
+                    description = "Hop budget (TTL = 5) covers up to 5-hop campus topologies with bounded queues.",
+                    content = "Controlled flooding guarantees shortest-hop arrival first while DuplicateCache prevents broadcast storms.",
+                    authorName = "Rohan Kulkarni",
+                    authorPeerId = peerRohan,
+                    sizeBytes = 120L,
+                    availableOffline = true,
+                    createdAtEpochMs = now - 720_000L
+                )
+            )
+        )
+
+        userProfileStore.markSampleSeeded()
+    }
+
+    companion object {
+        fun directConversationId(peerId: String): String = "dm-$peerId"
+    }
+}
+
+private fun PeerEntity.toDomain() = CampusPeer(
+    peerId = peerId,
+    displayName = displayName,
+    department = department,
+    role = role,
+    campus = campus,
+    isOnline = isOnline,
+    rssi = rssi,
+    signalBars = signalBars,
+    hopCount = hopCount,
+    lastSeenEpochMs = lastSeenEpochMs
+)
+
+private fun ConversationEntity.toDomain() = CampusConversation(
+    id = id,
+    title = title,
+    subtitle = subtitle,
+    isGroup = isGroup,
+    peerId = peerId,
+    memberCount = memberCount,
+    unreadCount = unreadCount,
+    lastMessagePreview = lastMessagePreview,
+    relaySummary = relaySummary,
+    lastActivityEpochMs = lastActivityEpochMs
+)
+
+private fun MessageEntity.toDomain() = CampusMessage(
+    id = id,
+    meshMessageId = meshMessageId,
+    conversationId = conversationId,
+    senderPeerId = senderPeerId,
+    senderName = senderName,
+    isFromMe = isFromMe,
+    body = body,
+    attachmentName = attachmentName,
+    attachmentSizeBytes = attachmentSizeBytes,
+    deliveryStatus = DeliveryStatus.fromWire(deliveryStatus),
+    relayNote = relayNote,
+    sentAtEpochMs = sentAtEpochMs
+)
+
+private fun AnnouncementEntity.toDomain() = CampusAnnouncement(
+    id = id,
+    tag = tag,
+    title = title,
+    body = body,
+    authorName = authorName,
+    authorRole = authorRole,
+    authorPeerId = authorPeerId,
+    featured = featured,
+    createdAtEpochMs = createdAtEpochMs
+)
+
+private fun SharedNoteEntity.toDomain() = CampusSharedNote(
+    id = id,
+    category = category,
+    title = title,
+    description = description,
+    content = content,
+    authorName = authorName,
+    authorPeerId = authorPeerId,
+    sizeBytes = sizeBytes,
+    availableOffline = availableOffline,
+    createdAtEpochMs = createdAtEpochMs
+)
+
+private fun FileTransferEntity.toDomain() = CampusFileTransfer(
+    id = id,
+    direction = TransferDirection.fromWire(direction),
+    peerId = peerId,
+    peerName = peerName,
+    fileName = fileName,
+    mimeType = mimeType,
+    sizeBytes = sizeBytes,
+    localPath = localPath,
+    status = TransferStatus.fromWire(status),
+    progressPercent = progressPercent,
+    totalChunks = totalChunks,
+    receivedChunks = receivedChunks,
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs
+)

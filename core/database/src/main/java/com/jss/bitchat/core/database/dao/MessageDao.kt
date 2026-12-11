@@ -1,0 +1,22 @@
+package com.jss.bitchat.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Upsert
+import com.jss.bitchat.core.database.entity.MessageEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sentAtEpochMs ASC")
+    fun observeByConversation(conversationId: String): Flow<List<MessageEntity>>
+
+    @Upsert
+    suspend fun upsert(message: MessageEntity)
+
+    @Upsert
+    suspend fun upsertAll(messages: List<MessageEntity>)
+
+    @Query("UPDATE messages SET deliveryStatus = :status WHERE meshMessageId = :meshMessageId")
+    suspend fun updateDeliveryStatusByMeshId(meshMessageId: String, status: String)
+}
