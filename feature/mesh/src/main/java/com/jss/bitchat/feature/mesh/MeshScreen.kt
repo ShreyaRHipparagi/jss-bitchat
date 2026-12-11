@@ -1,12 +1,15 @@
 package com.jss.bitchat.feature.mesh
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +94,24 @@ fun MeshScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var pendingCallPeer by remember { mutableStateOf<CampusPeer?>(null) }
+
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingCallPeer?.let(viewModel::startCall)
+        }
+        pendingCallPeer = null
+    }
+
+    fun withMicrophonePermission(onGranted: () -> Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            onGranted()
+        } else {
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -180,7 +202,17 @@ fun MeshScreen(
             items(state.peers, key = { it.peerId }) { peer ->
                 PeerCard(
                     peer = peer,
-                    onChatClick = { viewModel.openDirectChat(peer, onOpenDirectChat) }
+                    onChatClick = { viewModel.openDirectChat(peer, onOpenDirectChat) },
+                    onCallClick = {
+                        if (peer.isOnline) {
+                            withMicrophonePermission { viewModel.startCall(peer) }
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                pendingCallPeer = peer
+                            }
+                        } else {
+                            viewModel.startCall(peer)
+                        }
+                    },
                 )
             }
         }
@@ -227,6 +259,7 @@ fun MeshScreen(
             }
         }
     }
+
 }
 
 @Composable
@@ -532,6 +565,7 @@ private fun LocalIdentityCard(
 @Composable
 private fun PeerCard(
     peer: CampusPeer,
+    onCallClick: () -> Unit,
     onChatClick: () -> Unit
 ) {
     SectionCard(accentColor = if (peer.isOnline) LiveGreen else CampusSecondary) {
@@ -564,13 +598,19 @@ private fun PeerCard(
                 )
             }
             SignalBars(bars = if (peer.isOnline) peer.signalBars else 0)
+            IconButton(onClick = onCallClick, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    Icons.Outlined.Call,
+                    contentDescription = if (peer.isOnline) "Call ${peer.displayName}" else "Call ${peer.displayName}; connect to Bluetooth mesh first",
+                    tint = if (peer.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             IconButton(onClick = onChatClick, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = "Message ${peer.displayName}")
             }
         }
     }
 }
-
 @Composable
 private fun EditProfileDialog(
     currentName: String,

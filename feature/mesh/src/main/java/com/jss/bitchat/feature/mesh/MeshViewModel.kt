@@ -15,6 +15,7 @@ import com.jss.bitchat.core.domain.repository.CampusMeshRepository
 import com.jss.bitchat.core.domain.service.MeshServiceLauncher
 import com.jss.bitchat.core.domain.service.MeshSessionController
 import com.jss.bitchat.core.domain.service.MeshSessionState
+import com.jss.bitchat.core.domain.voice.VoiceCallManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,8 +41,11 @@ class MeshViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessionController: MeshSessionController,
     private val serviceLauncher: MeshServiceLauncher,
-    private val repository: CampusMeshRepository
+    private val repository: CampusMeshRepository,
+    private val voiceCallManager: VoiceCallManager
 ) : ViewModel() {
+
+    val activeCall = voiceCallManager.activeCall
 
     private val showProfileDialog = MutableStateFlow(false)
 
@@ -129,4 +133,14 @@ class MeshViewModel @Inject constructor(
             onNavigate(convId)
         }
     }
+
+    fun startCall(peer: CampusPeer) {
+        viewModelScope.launch { voiceCallManager.startCall(peer) }
+    }
+
+    fun answerCall() { viewModelScope.launch { voiceCallManager.answerCall() } }
+    fun declineCall() { viewModelScope.launch { voiceCallManager.declineCall() } }
+    fun hangUp() { viewModelScope.launch { voiceCallManager.hangUp() } }
+    fun toggleMute() = voiceCallManager.toggleMute()
+    fun toggleSpeaker() = voiceCallManager.toggleSpeaker()
 }

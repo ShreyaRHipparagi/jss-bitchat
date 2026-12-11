@@ -7,6 +7,7 @@ import com.jss.bitchat.core.domain.model.CampusAlertItem
 import com.jss.bitchat.core.domain.model.DatabaseInspectorSnapshot
 import com.jss.bitchat.core.domain.repository.CampusMeshRepository
 import com.jss.bitchat.core.domain.service.MeshSessionState
+import com.jss.bitchat.core.domain.voice.VoiceCallManager
 import com.jss.bitchat.service.MeshAlertNotifier
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,8 +34,17 @@ data class AppShellUiState(
 @HiltViewModel
 class AppShellViewModel @Inject constructor(
     private val repository: CampusMeshRepository,
-    private val alertNotifier: MeshAlertNotifier
+    private val alertNotifier: MeshAlertNotifier,
+    private val voiceCallManager: VoiceCallManager
 ) : ViewModel() {
+
+    val activeCall = voiceCallManager.activeCall
+
+    fun answerCall() { viewModelScope.launch { voiceCallManager.answerCall() } }
+    fun declineCall() { viewModelScope.launch { voiceCallManager.declineCall() } }
+    fun hangUp() { viewModelScope.launch { voiceCallManager.hangUp() } }
+    fun toggleCallMute() = voiceCallManager.toggleMute()
+    fun toggleCallSpeaker() = voiceCallManager.toggleSpeaker()
 
     private val activePopup = MutableStateFlow<CampusAlertItem?>(null)
     private val notificationPermissionGranted = MutableStateFlow(alertNotifier.hasNotificationPermission())

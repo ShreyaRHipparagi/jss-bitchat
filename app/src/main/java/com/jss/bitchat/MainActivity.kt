@@ -2,12 +2,14 @@ package com.jss.bitchat
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,6 +46,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -56,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +71,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jss.bitchat.core.domain.model.AlertKind
 import com.jss.bitchat.core.domain.model.CampusAlertItem
+import com.jss.bitchat.core.domain.model.ActiveCallSession
+import com.jss.bitchat.core.domain.model.CallPhase
 import com.jss.bitchat.core.domain.service.MeshSessionState
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.theme.AlertAmber
@@ -150,12 +157,22 @@ fun JSSBitChatApp(
     shellViewModel: AppShellViewModel = hiltViewModel()
 ) {
     val shellState by shellViewModel.uiState.collectAsStateWithLifecycle()
+    val activeCall by shellViewModel.activeCall.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var activeTab by rememberSaveable { mutableStateOf(BitChatTab.CHATS) }
     var pendingDirectChatId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var showBrandHub by rememberSaveable { mutableStateOf(false) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var showProfileEditor by rememberSaveable { mutableStateOf(false) }
+    var answerAfterPermission by rememberSaveable { mutableStateOf(false) }
+
+    val callMicrophonePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && answerAfterPermission) shellViewModel.answerCall()
+        answerAfterPermission = false
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -233,6 +250,24 @@ fun JSSBitChatApp(
             isMeshRunning = shellState.meshState is MeshSessionState.Running,
             onDismiss = { showProfileEditor = false },
             onSave = shellViewModel::saveProfile
+        )
+    }
+
+    activeCall?.let { call ->
+        AppCallDialog(
+            call = call,
+            onAnswer = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    shellViewModel.answerCall()
+                } else {
+                    answerAfterPermission = true
+                    callMicrophonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
+            onDecline = shellViewModel::declineCall,
+            onHangUp = shellViewModel::hangUp,
+            onToggleMute = shellViewModel::toggleCallMute,
+            onToggleSpeaker = shellViewModel::toggleCallSpeaker
         )
     }
 
@@ -423,6 +458,48 @@ fun JSSBitChatApp(
             )
         }
     }
+}
+
+@Composable
+private fun AppCallDialog(
+    call: ActiveCallSession,
+    onAnswer: () -> Unit,
+    onDecline: () -> Unit,
+    onHangUp: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = if (call.phase == CallPhase.INCOMING_RINGING) onDecline else onHangUp,
+        title = { Text(if (call.phase == CallPhase.INCOMING_RINGING) "Incoming Bluetooth call" else "Bluetooth call") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(call.peerName, style = MaterialTheme.typography.titleMedium)
+                Text(call.statusNote.ifBlank { call.phase.name.replace('_', ' ').lowercase() })
+                if (call.phase == CallPhase.ACTIVE) {
+                    Text("${call.transportMode.label} · ${call.txPackets} sent · ${call.rxPackets} received")
+                }
+            }
+        },
+        confirmButton = {
+            when (call.phase) {
+                CallPhase.INCOMING_RINGING -> TextButton(onClick = onAnswer) { Text("Answer") }
+                CallPhase.OUTGOING_RINGING, CallPhase.CONNECTING_AUDIO, CallPhase.ACTIVE -> TextButton(onClick = onHangUp) { Text("End call") }
+                CallPhase.ENDED -> TextButton(onClick = onHangUp) { Text("Close") }
+            }
+        },
+        dismissButton = {
+            when {
+                call.phase == CallPhase.INCOMING_RINGING -> TextButton(onClick = onDecline) { Text("Decline") }
+                call.phase == CallPhase.ACTIVE -> Row {
+                    TextButton(onClick = onToggleMute) { Text(if (call.isMuted) "Unmute" else "Mute") }
+                    TextButton(onClick = onToggleSpeaker) { Text(if (call.isSpeakerphoneOn) "Earpiece" else "Speaker") }
+                }
+                call.phase == CallPhase.ENDED -> Unit
+                else -> TextButton(onClick = onHangUp) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable

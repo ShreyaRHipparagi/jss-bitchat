@@ -1,5 +1,10 @@
 package com.jss.bitchat.feature.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Search
@@ -52,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +67,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jss.bitchat.core.domain.model.CampusConversation
 import com.jss.bitchat.core.domain.model.CampusMessage
+import com.jss.bitchat.core.domain.model.CampusPeer
 import com.jss.bitchat.core.domain.model.DeliveryStatus
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
@@ -79,6 +87,14 @@ fun ChatScreen(
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var pendingCallPeer by remember { mutableStateOf<CampusPeer?>(null) }
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) pendingCallPeer?.let(viewModel::startCall)
+        pendingCallPeer = null
+    }
 
     LaunchedEffect(externalConversationId) {
         if (externalConversationId != null) {
@@ -102,13 +118,27 @@ fun ChatScreen(
 
     val activeConversation = state.selectedConversation
     if (activeConversation != null) {
+        val callPeer = activeConversation.peerId?.let { peerId -> state.peers.firstOrNull { it.peerId == peerId } }
         ConversationThreadView(
             conversation = activeConversation,
             messages = state.messages,
             errorBanner = state.errorBanner,
             onDismissError = viewModel::dismissError,
             onBack = { viewModel.selectConversation(null) },
-            onSend = viewModel::sendMessage
+            onSend = viewModel::sendMessage,
+            callPeer = if (activeConversation.isGroup) null else callPeer,
+            onCallClick = {
+                callPeer?.let { peer ->
+                    if (!peer.isOnline) {
+                        viewModel.startCall(peer)
+                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        viewModel.startCall(peer)
+                    } else {
+                        pendingCallPeer = peer
+                        microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+            }
         )
     } else {
         ConversationListView(
@@ -332,7 +362,9 @@ private fun ConversationThreadView(
     errorBanner: String?,
     onDismissError: () -> Unit,
     onBack: () -> Unit,
-    onSend: (String) -> Unit
+    onSend: (String) -> Unit,
+    callPeer: CampusPeer?,
+    onCallClick: () -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
 
@@ -366,6 +398,15 @@ private fun ConversationThreadView(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (callPeer != null) {
+                        IconButton(onClick = onCallClick) {
+                            Icon(
+                                Icons.Outlined.Call,
+                                contentDescription = if (callPeer.isOnline) "Call ${callPeer.displayName}" else "Call ${callPeer.displayName}; connect to Bluetooth mesh first",
+                                tint = if (callPeer.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)

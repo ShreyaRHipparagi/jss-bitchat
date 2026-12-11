@@ -6,6 +6,7 @@ import com.jss.bitchat.core.domain.model.CampusConversation
 import com.jss.bitchat.core.domain.model.CampusMessage
 import com.jss.bitchat.core.domain.model.CampusPeer
 import com.jss.bitchat.core.domain.repository.CampusMeshRepository
+import com.jss.bitchat.core.domain.voice.VoiceCallManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +40,8 @@ data class ChatUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ChatViewModel @Inject constructor(
-    private val repository: CampusMeshRepository
+    private val repository: CampusMeshRepository,
+    private val voiceCallManager: VoiceCallManager
 ) : ViewModel() {
 
     private val selectedConversationId = MutableStateFlow<String?>(null)
@@ -141,6 +143,10 @@ class ChatViewModel @Inject constructor(
             val id = repository.startDirectConversation(peer)
             selectConversation(id)
         }
+    }
+
+    fun startCall(peer: CampusPeer) {
+        viewModelScope.launch { voiceCallManager.startCall(peer) }
     }
 
     fun dismissError() {
