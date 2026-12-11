@@ -225,3 +225,56 @@ erDiagram
     PEERS ||--o{ SHARED_NOTES : "shares"
     PEERS ||--o{ FILE_TRANSFERS : "exchanges"
 ```
+
+---
+
+## 6. Binary Wire Protocol & `AppPayload` Specification
+
+### 76-Byte Big-Endian Packet Header (`PacketCodec`)
+
+| Offset | Field | Size | Details |
+|---|---|---|---|
+| `0..1` | Magic | 2 B | ASCII `"JB"` (`0x4A`, `0x42`) |
+| `2` | Version | 1 B | Protocol version `1` |
+| `3` | Type | 1 B | `DATA = 1`, `ACK = 2`, `CONTROL = 3` |
+| `4` | Flags | 1 B | Reserved (`0x00`) |
+| `5` | TTL | 1 B | Hop budget (`0..8`, default `5`) |
+| `6..21` | Packet ID | 16 B | Unique per transmission instance (duplicate suppression key) |
+| `22..37` | Message ID | 16 B | Logical end-to-end message ID (shared across relays/ACKs) |
+| `38..53` | Source ID | 16 B | Origin peer's 128-bit DataStore identity |
+| `54..69` | Destination ID | 16 B | Target peer ID or `0000...0000` for broadcast |
+| `70..73` | Sequence | 4 B | Unsigned 32-bit sender sequence |
+| `74..75` | Payload Length | 2 B | Unsigned 16-bit byte length (`0..4020 B`) |
+| `76..` | Payload | N B | UTF-8 JSON `AppPayload` envelope (`<= 4020 B`, max packet `4096 B`) |
+
+### BLE GATT Service & Characteristics (`BleUuids`)
+
+| Role | UUID | Direction / Usage |
+|---|---|---|
+| Primary Service | `f47b5e2d-4a9e-4c5a-9b3f-8e1d2c3a4b00` | Advertised in 21-byte legacy BLE advertisement packet |
+| `RX` Characteristic | `f47b5e2d-4a9e-4c5a-9b3f-8e1d2c3a4b01` | Central → Peripheral frame writes |
+| `TX` Characteristic | `f47b5e2d-4a9e-4c5a-9b3f-8e1d2c3a4b02` | Peripheral → Central GATT notifications |
+| `CONTROL` Characteristic | `f47b5e2d-4a9e-4c5a-9b3f-8e1d2c3a4b03` | Bidirectional 27-byte `BleHandshake` exchange |
+| `CCCD` Descriptor | `00002902-0000-1000-8000-00805f9b34fb` | Enables `TX` and `CONTROL` notifications |
+
+### Typed `AppPayload` Envelopes (`AppPayloadCodec`)
+
+| `kind` | Feature | Payload Limits & Notes |
+|---|---|---|
+| `"presence"` | Peer identity sync | Shares display name, department, role (`Student/CR/Faculty/Admin`), and campus on connect |
+| `"direct"` | 1-on-1 encrypted chat | Carries `clientMessageId`, sender metadata, and text body |
+| `"group"` | Campus channels | Broadcast over mesh tagged with `roomId` and `roomName` |
+| `"announcement"` | Departmental broadcasts | Role-tagged alerts (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) |
+| `"note"` | Shared study notes | Subject-categorized offline notes (`ISE / CS`, `AI & ML`, `Mathematics`, etc.) |
+| `"file_offer"` | P2P file transfer start | Announces `transferId`, `fileName`, `mimeType`, `sizeBytes`, `totalChunks` |
+| `"file_chunk"` | BLE chunk payload | 1,536 raw bytes Base64-encoded per packet (up to 64 KiB inline over BLE GATT) |
+| `"file_ack"` | Transfer confirmation | Accepts/declines or confirms complete chunk reassembly on disk |
+
+---
+
+## 7. Reliability & Concurrency Invariants
+
+- **Foreground Service Safety (`MeshForegroundService`):** Preconditions (`BleCapabilities.evaluatePrecondition`) are verified *before* calling `startForegroundService()`, and `startForegroundCompat()` runs synchronously in `onStartCommand()` while `state.drop(1)` prevents premature `stopSelf()` on initial `Stopped` emission (tested on Android 16 / HyperOS 3.0).
+- **Non-Downgrade Delivery Status (`MessageDao`):** `markRelayedIfQueued` only updates `QUEUED -> RELAYED`, and `markFailedIfNotDelivered` never overwrites `DELIVERED` when late relay/timeout events arrive.
+- **Fault-Tolerant Collector (`CampusMeshRepository`):** Inbound mesh decoding wraps `handleInboundPayload` in `runCatching` and validates chunk indices and Base64 decoding so corrupted frames never terminate the collector coroutine.
+- **Truthful Peer Online State:** Leaving `Running` / `Starting` (e.g., Bluetooth toggled OFF or user stops mesh) triggers `peerDao.markAllOffline()` immediately.

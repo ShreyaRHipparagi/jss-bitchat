@@ -55,3 +55,20 @@ flowchart LR
 - Select a **`(Live)`** connected peer chip.
 - Tap **Pick & Send File** and choose any small file (**up to 64 KiB** for BLE GATT chunk streaming).
 - Watch chunk progress (`x/y chunks`, `0–100%`) complete. Received files are saved inside the app under `filesDir/received/`.
+
+---
+
+## 3. Troubleshooting & Device Notes
+
+| Symptom / Condition | Cause & Resolution |
+|---|---|
+| **"Bluetooth is Turned Off"** amber banner | Tap **Turn On Bluetooth** directly inside the Mesh card, or enable Bluetooth in Quick Settings. |
+| **"Location Services Required"** (Android 8–11) | Android OS requires GPS/Location enabled for BLE scanning on API 26–30. Tap **Enable Location**. |
+| **Peers don't appear after tapping Start Mesh** | Verify both devices show `Mesh Active` with `Scanning ON · Advertising ON` and are within ~10 meters. Check that OEM battery savers (Xiaomi HyperOS / Realme ColorOS) are not killing background Bluetooth. |
+| **File transfer rejected ("exceeds 64 KiB limit")** | Inline BLE GATT chunk transfers support files up to **64 KiB** (1.5 KiB per chunk). Share smaller study notes, code files, or compressed text documents. |
+| **Message exceeds packet size limit** | Single chat messages, broadcasts, and notes must fit inside **4,020 bytes** (UTF-8 JSON envelope). Split longer text across multiple messages or share as a `.txt` file under **Files**. |
+
+### Live ADB Verification Command
+```bash
+adb logcat -s BluetoothGattServer BluetoothLeAdvertiser BluetoothLeScanner AndroidRuntime
+```
