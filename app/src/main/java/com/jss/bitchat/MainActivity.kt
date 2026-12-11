@@ -314,7 +314,7 @@ fun JSSBitChatApp(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "App Hub · Live DB",
+                                    text = "Campus mesh · offline-first",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,

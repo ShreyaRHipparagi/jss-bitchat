@@ -98,7 +98,7 @@ fun FilesScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -106,7 +106,7 @@ fun FilesScreen(
                 brush = FileShareGradient,
                 eyebrow = "1.5 KiB Chunk Streaming",
                 title = "Peer-to-Peer File Share",
-                subtitle = "Stream study docs, code, or PDFs up to 64 KiB directly over BLE GATT."
+                subtitle = "Send study documents and PDFs directly to a nearby Bluetooth peer."
             )
         }
 

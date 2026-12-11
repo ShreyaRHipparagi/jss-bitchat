@@ -180,6 +180,17 @@ private fun ConversationListView(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                Column(modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
+                    Text("Your conversations", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Direct messages and campus groups",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            item {
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = onSearchChange,
@@ -193,7 +204,7 @@ private fun ConversationListView(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

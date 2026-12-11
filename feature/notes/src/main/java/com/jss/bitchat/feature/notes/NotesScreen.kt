@@ -88,7 +88,7 @@ fun NotesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -96,7 +96,7 @@ fun NotesScreen(
                     brush = StudyNotesGradient,
                     eyebrow = "Offline Room Cache",
                     title = "Shared Study Notes",
-                    subtitle = "Subject cheat sheets & summaries cached locally and shared over BLE."
+                    subtitle = "Keep useful class notes on-device and share them with nearby classmates."
                 )
             }
 

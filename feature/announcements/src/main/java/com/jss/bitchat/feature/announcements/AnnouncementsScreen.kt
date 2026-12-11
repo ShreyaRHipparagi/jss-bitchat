@@ -80,7 +80,7 @@ fun AnnouncementsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -88,7 +88,7 @@ fun AnnouncementsScreen(
                     brush = BroadcastGradient,
                     eyebrow = "Role-Based Multi-Hop",
                     title = "Campus Broadcasts",
-                    subtitle = "Department alerts & emergency notices flooded across nearby BLE phones (TTL 5)."
+                    subtitle = "Share department updates and urgent notices with nearby devices over Bluetooth."
                 )
             }
 
