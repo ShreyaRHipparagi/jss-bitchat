@@ -49,7 +49,8 @@ class BleConnectionManager(
     val linkEvents: SharedFlow<LinkEvent> = _linkEvents.asSharedFlow()
 
     private val lock = Any()
-    private val linksByAddress = HashMap<String, Link>()
+    private val centralLinksByAddress = HashMap<String, Link>()
+    private val peripheralLinksByAddress = HashMap<String, Link>()
     private val linksByPeer = HashMap<PeerId, Link>()
     private val fragmenter = FrameFragmenter()
 
@@ -82,11 +83,13 @@ class BleConnectionManager(
 
     private val serverListener = object : BleGattServer.Listener {
         override fun onPeerConnected(address: String) {
-            val existing = synchronized(lock) { linksByAddress[address] }
-            if (existing != null) {
-                // A link to this address already exists; do not create a second
-                // local view of the same peer.
-                server.disconnect(address)
+            val existingPeripheral = synchronized(lock) { peripheralLinksByAddress[address] }
+            if (existingPeripheral != null) {
+                // Only reject genuine duplicate peripheral callbacks when no central link shares this ACL.
+                val hasCentral = synchronized(lock) { centralLinksByAddress.containsKey(address) }
+                if (!hasCentral) {
+                    server.disconnect(address)
+                }
                 return
             }
 
@@ -103,34 +106,38 @@ class BleConnectionManager(
             )
             link.session.onConnected()
             synchronized(lock) {
-                if (linksByAddress[address] == null) {
-                    linksByAddress[address] = link
+                if (peripheralLinksByAddress[address] == null) {
+                    peripheralLinksByAddress[address] = link
                 }
             }
         }
 
         override fun onPeerDisconnected(address: String) {
-            val link = synchronized(lock) { linksByAddress[address] } ?: return
+            // Only tear down the PERIPHERAL link; Android fires GattServer disconnects when
+            // closing/resetting a shared ACL without meaning the CENTRAL client role failed.
+            val link = synchronized(lock) { peripheralLinksByAddress[address] } ?: return
             handleLinkDown(link, "Peripheral disconnected")
         }
 
         override fun onMtuChanged(address: String, mtu: Int) {
-            val link = synchronized(lock) { linksByAddress[address] } ?: return
+            val link = synchronized(lock) { peripheralLinksByAddress[address] } ?: return
             link.session.onMtuChanged(mtu)
         }
 
         override fun onRxFrame(address: String, value: ByteArray) {
-            val link = synchronized(lock) { linksByAddress[address] } ?: return
+            val link = synchronized(lock) { peripheralLinksByAddress[address] } ?: return
             handleDataFragment(link, value)
         }
 
         override fun onControlFrame(address: String, value: ByteArray) {
-            val link = synchronized(lock) { linksByAddress[address] } ?: return
+            val link = synchronized(lock) { peripheralLinksByAddress[address] } ?: return
             handleIncomingControl(link, value)
         }
 
         override fun onControlRead(address: String): ByteArray? {
-            val exists = synchronized(lock) { linksByAddress.containsKey(address) }
+            val exists = synchronized(lock) {
+                peripheralLinksByAddress.containsKey(address) || centralLinksByAddress.containsKey(address)
+            }
             return if (exists) localHandshake.toByteArray() else null
         }
 
@@ -230,12 +237,15 @@ class BleConnectionManager(
         }
         jobs.forEach { it.cancel() }
 
-        val links = synchronized(lock) { linksByAddress.values.toList() }
+        val links = synchronized(lock) {
+            centralLinksByAddress.values.toList() + peripheralLinksByAddress.values.toList()
+        }
         for (link in links) {
             closeLinkResources(link)
         }
         synchronized(lock) {
-            linksByAddress.clear()
+            centralLinksByAddress.clear()
+            peripheralLinksByAddress.clear()
             linksByPeer.clear()
             reconnectAttempts.clear()
             nextReconnectAtMs.clear()
@@ -271,10 +281,14 @@ class BleConnectionManager(
 
     private fun canAttemptConnection(address: String): Boolean = synchronized(lock) {
         if (!started) return@synchronized false
-        if (linksByAddress.containsKey(address)) return@synchronized false
-        if (linksByAddress.size >= maxConnections) return@synchronized false
+        if (centralLinksByAddress.containsKey(address)) return@synchronized false
+        if (totalActiveAddressesLocked() >= maxConnections) return@synchronized false
         val nextAt = nextReconnectAtMs[address] ?: return@synchronized true
         elapsedTimeProvider() >= nextAt
+    }
+
+    private fun totalActiveAddressesLocked(): Int {
+        return (centralLinksByAddress.keys + peripheralLinksByAddress.keys).size
     }
 
     private fun startCentralConnection(address: String, device: BluetoothDevice) {
@@ -293,9 +307,9 @@ class BleConnectionManager(
             client = null
         )
         synchronized(lock) {
-            if (!started || linksByAddress.containsKey(address)) return
-            if (linksByAddress.size >= maxConnections) return
-            linksByAddress[address] = link
+            if (!started || centralLinksByAddress.containsKey(address)) return
+            if (totalActiveAddressesLocked() >= maxConnections) return
+            centralLinksByAddress[address] = link
         }
 
         val client = BleGattClient(context, clientListener(link))
@@ -462,11 +476,25 @@ class BleConnectionManager(
         }
 
         if (closeNewLink) {
-            failLink(link, "Duplicate link to $peerId", trackFailure = false, allowReconnect = false)
+            val sharesAddress = synchronized(lock) {
+                centralLinksByAddress.containsKey(link.address) && link.role == BleLinkRole.PERIPHERAL
+            }
+            if (sharesAddress) {
+                detachLink(link)
+            } else {
+                failLink(link, "Duplicate link to $peerId", trackFailure = false, allowReconnect = false)
+            }
             return
         }
-        replacedLink?.let {
-            failLink(it, "Replaced by preferred link to $peerId", allowReconnect = false)
+        replacedLink?.let { old ->
+            val sharesAddress = synchronized(lock) {
+                old.address == link.address && old.role == BleLinkRole.PERIPHERAL && link.role == BleLinkRole.CENTRAL
+            }
+            if (sharesAddress) {
+                detachLink(old)
+            } else {
+                failLink(old, "Replaced by preferred link to $peerId", allowReconnect = false)
+            }
         }
 
         onLinkReady(link.address)
@@ -674,9 +702,13 @@ class BleConnectionManager(
 
     private fun detachLink(link: Link): Boolean {
         synchronized(lock) {
-            val wasTracked = linksByAddress[link.address] === link
+            val map = when (link.role) {
+                BleLinkRole.CENTRAL -> centralLinksByAddress
+                BleLinkRole.PERIPHERAL -> peripheralLinksByAddress
+            }
+            val wasTracked = map[link.address] === link
             if (wasTracked) {
-                linksByAddress.remove(link.address)
+                map.remove(link.address)
             }
             val peerId = link.session.remotePeerId
             if (peerId != null && linksByPeer[peerId] === link) {
@@ -689,12 +721,21 @@ class BleConnectionManager(
     private fun closeLinkResources(link: Link) {
         link.client?.close()
         if (link.role == BleLinkRole.PERIPHERAL) {
-            server.disconnect(link.address)
+            // Never cancel the GATT server ACL while an active CENTRAL link uses the same MAC address.
+            val centralStillActive = synchronized(lock) { centralLinksByAddress.containsKey(link.address) }
+            if (!centralStillActive) {
+                server.disconnect(link.address)
+            }
         }
     }
 
     private fun isCurrentLink(link: Link): Boolean {
-        return synchronized(lock) { linksByAddress[link.address] === link }
+        return synchronized(lock) {
+            when (link.role) {
+                BleLinkRole.CENTRAL -> centralLinksByAddress[link.address] === link
+                BleLinkRole.PERIPHERAL -> peripheralLinksByAddress[link.address] === link
+            }
+        }
     }
 
     private fun describe(result: GattOpResult): String {
