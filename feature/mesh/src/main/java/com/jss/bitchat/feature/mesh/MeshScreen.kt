@@ -59,10 +59,21 @@ import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.SignalBars
 import com.jss.bitchat.core.ui.components.formatEpochTime
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.jss.bitchat.core.ui.theme.AlertAmber
 import com.jss.bitchat.core.ui.theme.AlertAmberContainer
 import com.jss.bitchat.core.ui.theme.AlertRed
 import com.jss.bitchat.core.ui.theme.AlertRedContainer
+import com.jss.bitchat.core.ui.theme.CampusSecondary
+import com.jss.bitchat.core.ui.theme.LiveGreen
+import com.jss.bitchat.core.ui.theme.MeshBrandGradient
+import com.jss.bitchat.core.ui.theme.SunsetAlertGradient
 
 @Composable
 fun MeshScreen(
@@ -291,55 +302,94 @@ private fun MeshControlCard(
         }
 
         is MeshSessionState.Running -> {
-            SectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MeshBrandGradient)
+                    .padding(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "LIVE BLE MESH",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Mesh Active (${session.readyPeers.size} connected)",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
+                        )
+                        Text(
+                            text = buildString {
+                                append(if (session.scanStarted) "Scanning ON" else "Scanning OFF")
+                                append(" · ")
+                                append(if (session.canAdvertise) "Advertising ON" else "Central-only")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onStop,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f))
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Mesh Active (${session.readyPeers.size} connected)",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = buildString {
-                                    append(if (session.scanStarted) "Scanning ON" else "Scanning OFF")
-                                    append(" · ")
-                                    append(if (session.canAdvertise) "Advertising ON" else "Central-only")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        OutlinedButton(onClick = onStop) {
-                            Icon(Icons.Outlined.Stop, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Stop")
-                        }
+                        Icon(Icons.Outlined.Stop, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Stop")
                     }
                 }
             }
         }
 
         is MeshSessionState.BluetoothDisabled -> {
-            SectionCard(containerColor = AlertAmberContainer) {
-                Column(modifier = Modifier.padding(18.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SunsetAlertGradient)
+                    .padding(18.dp)
+            ) {
+                Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.BluetoothDisabled, contentDescription = null, tint = AlertAmber)
+                        Icon(Icons.Outlined.BluetoothDisabled, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Bluetooth is Turned Off", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Bluetooth is Turned Off",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
+                        )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(session.reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = session.reason,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.92f)
+                    )
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onEnableBluetooth) {
-                            Text("Turn On Bluetooth")
+                        Button(
+                            onClick = onEnableBluetooth,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color(0xFFB45309)
+                            )
+                        ) {
+                            Text("Turn On Bluetooth", fontWeight = FontWeight.Bold)
                         }
-                        OutlinedButton(onClick = onOpenBluetoothSettings) {
+                        OutlinedButton(
+                            onClick = onOpenBluetoothSettings,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f))
+                        ) {
                             Text("Open BT Settings")
                         }
                     }
@@ -426,7 +476,7 @@ private fun LocalIdentityCard(
     peerId: String,
     onEditClick: () -> Unit
 ) {
-    SectionCard {
+    SectionCard(accentColor = MaterialTheme.colorScheme.primary) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -466,7 +516,7 @@ private fun PeerCard(
     peer: CampusPeer,
     onChatClick: () -> Unit
 ) {
-    SectionCard {
+    SectionCard(accentColor = if (peer.isOnline) LiveGreen else CampusSecondary) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

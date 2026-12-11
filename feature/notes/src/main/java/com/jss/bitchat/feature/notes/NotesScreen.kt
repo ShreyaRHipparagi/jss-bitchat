@@ -32,16 +32,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jss.bitchat.core.domain.model.CampusSharedNote
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
+import com.jss.bitchat.core.ui.components.GradientHeroBanner
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatByteSize
 import com.jss.bitchat.core.ui.components.formatEpochTime
+import com.jss.bitchat.core.ui.theme.CampusSecondary
+import com.jss.bitchat.core.ui.theme.StudyNotesGradient
+import com.jss.bitchat.core.ui.theme.categoryColorsFor
 
 private val NOTE_CATEGORIES = listOf("All", "ISE / CS", "AI & ML", "Mathematics", "Electronics", "General")
 
@@ -66,8 +71,8 @@ fun NotesScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = viewModel::openCreateDialog,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                containerColor = CampusSecondary,
+                contentColor = Color.White
             ) {
                 Icon(Icons.AutoMirrored.Outlined.NoteAdd, contentDescription = "Share study note")
             }
@@ -81,11 +86,11 @@ fun NotesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Text("Shared Study Notes", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = "Offline study summaries cached in Room and shared across nearby peers.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                GradientHeroBanner(
+                    brush = StudyNotesGradient,
+                    eyebrow = "Offline Room Cache",
+                    title = "Shared Study Notes",
+                    subtitle = "Subject cheat sheets & summaries cached locally and shared over BLE."
                 )
             }
 
@@ -122,7 +127,11 @@ private fun NoteCard(
     note: CampusSharedNote,
     onClick: () -> Unit
 ) {
-    SectionCard(modifier = Modifier.clickable(onClick = onClick)) {
+    val palette = categoryColorsFor(note.category)
+    SectionCard(
+        modifier = Modifier.clickable(onClick = onClick),
+        accentColor = palette.accent
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -154,7 +163,7 @@ private fun NoteCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    PeerAvatar(name = note.authorName, size = 24.dp)
+                    PeerAvatar(name = note.authorName, size = 26.dp)
                     Text(note.authorName, style = MaterialTheme.typography.labelMedium)
                 }
                 Text(

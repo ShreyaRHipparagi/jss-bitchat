@@ -2,7 +2,9 @@ package com.jss.bitchat.feature.files
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,10 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -32,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,9 +45,16 @@ import com.jss.bitchat.core.domain.model.TransferDirection
 import com.jss.bitchat.core.domain.model.TransferStatus
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
+import com.jss.bitchat.core.ui.components.GradientHeroBanner
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatByteSize
 import com.jss.bitchat.core.ui.theme.AlertAmberContainer
+import com.jss.bitchat.core.ui.theme.CampusSecondary
+import com.jss.bitchat.core.ui.theme.CampusSecondaryContainer
+import com.jss.bitchat.core.ui.theme.CampusTeal
+import com.jss.bitchat.core.ui.theme.CampusTealContainer
+import com.jss.bitchat.core.ui.theme.FileShareGradient
+import com.jss.bitchat.core.ui.theme.categoryColorsFor
 
 @Composable
 fun FilesScreen(
@@ -64,11 +76,11 @@ fun FilesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Peer-to-Peer File Sharing", style = MaterialTheme.typography.titleLarge)
-            Text(
-                text = "Send study documents, code snippets, or PDFs up to 64 KiB directly over BLE mesh chunks.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            GradientHeroBanner(
+                brush = FileShareGradient,
+                eyebrow = "1.5 KiB Chunk Streaming",
+                title = "Peer-to-Peer File Share",
+                subtitle = "Stream study docs, code, or PDFs up to 64 KiB directly over BLE GATT."
             )
         }
 
@@ -96,7 +108,7 @@ fun FilesScreen(
         }
 
         item {
-            SectionCard {
+            SectionCard(accentColor = CampusTeal) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Send File to Peer", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -182,7 +194,12 @@ private fun TransferCard(
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
-    SectionCard {
+    val statusColors = categoryColorsFor(transfer.status.name)
+    val isIncoming = transfer.direction == TransferDirection.INCOMING
+    val iconBg = if (isIncoming) CampusSecondaryContainer else CampusTealContainer
+    val iconFg = if (isIncoming) CampusSecondary else CampusTeal
+
+    SectionCard(accentColor = statusColors.accent) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -191,22 +208,26 @@ private fun TransferCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = if (transfer.direction == TransferDirection.INCOMING) {
-                            Icons.Outlined.Download
-                        } else {
-                            Icons.Outlined.Upload
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(iconBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isIncoming) Icons.Outlined.Download else Icons.Outlined.Upload,
+                            contentDescription = null,
+                            tint = iconFg
+                        )
+                    }
                     Column {
                         Text(transfer.fileName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "${if (transfer.direction == TransferDirection.INCOMING) "From" else "To"} ${transfer.peerName} · ${formatByteSize(transfer.sizeBytes)}",
+                            text = "${if (isIncoming) "From" else "To"} ${transfer.peerName} · ${formatByteSize(transfer.sizeBytes)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -219,6 +240,7 @@ private fun TransferCard(
                 Spacer(modifier = Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { (transfer.progressPercent / 100f).coerceIn(0f, 1f) },
+                    color = statusColors.accent,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -238,7 +260,7 @@ private fun TransferCard(
                 )
             }
 
-            if (transfer.direction == TransferDirection.INCOMING && transfer.status == TransferStatus.WAITING) {
+            if (isIncoming && transfer.status == TransferStatus.WAITING) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onAccept) { Text("Accept") }

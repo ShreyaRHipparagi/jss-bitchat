@@ -1,0 +1,57 @@
+# JSS BitChat — User & Multi-Device Demo Guide
+
+JSS BitChat works **100% offline** over Bluetooth Low Energy (BLE). You can disable Wi-Fi and Mobile Data on every test phone.
+
+---
+
+## 1. Installing on 2 or More Devices
+
+To test real BLE discovery, chats, broadcasts, notes, and file sharing, install the debug APK on **at least 2 Android phones** (Android 8.0 / API 26 or newer). To demonstrate multi-hop forwarding, use **3–4 phones** spaced apart so Phone A and Phone C can only reach each other through Phone B.
+
+```mermaid
+flowchart LR
+    A["Phone A<br/>(Shreya - CR)<br/>Wi-Fi OFF, BT ON"] <-->|"BLE Hop 1"| B["Phone B<br/>(Relay Node)<br/>Wi-Fi OFF, BT ON"]
+    B <-->|"BLE Hop 2"| C["Phone C<br/>(Rohan - Student)<br/>Wi-Fi OFF, BT ON"]
+```
+
+### Install Options
+- **Via ADB:**
+  ```bash
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
+  ```
+- **Via Direct APK Copy:** Transfer `app/build/outputs/apk/debug/app-debug.apk` to the second phone, tap to open, and allow *Install unknown apps*.
+
+---
+
+## 2. Step-by-Step Walkthrough
+
+### Step 1 — Set Identity & Start the Mesh (`Mesh` Tab)
+1. Open the **Mesh** tab (bottom right).
+2. Tap the **Edit (pencil)** icon on your profile card and enter a distinct name, department, and role (e.g., `Shreya RH` / `ISE · Year 3` / `CR`).
+3. Ensure **Bluetooth is ON** (if it is off, tap **Turn On Bluetooth** directly inside the amber banner).
+   - *Android 8–11 devices:* Also enable **Location (GPS)** so Android permits BLE scanning.
+4. Tap **Start Mesh** on both phones and approve **Nearby devices / Bluetooth** permissions.
+5. Wait a few seconds:
+   - The top status pill turns emerald: **`Mesh · 1`**.
+   - The second phone appears under **Nearby & Known Peers** with live signal bars and a green online dot.
+   - **Mesh Engine Telemetry** shows live `ENGINE`, `SCAN`, `LINK`, and `ACK` events.
+
+### Step 2 — Direct 1-on-1 & Group Chats (`Chats` Tab)
+- **Direct Chat:** Tap the **Chat** icon next to any peer on the **Mesh** tab, or select them from **Quick Direct Message** at the top of **Chats**.
+- **Delivery Confirmation:** Messages start as **`Queued`**, update to **`Relayed`** when forwarded, and turn green **`Delivered ✓✓`** when the destination phone's end-to-end ACK returns.
+- **Group Channels:** Tap **+** in **Chats** to create a campus/team channel and message all reachable mesh peers.
+
+### Step 3 — Departmental & Campus Broadcasts (`Broadcasts` Tab)
+- Tap the violet **Megaphone (+)** button.
+- Choose a category tag (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`), enter a headline & body, optionally pin as featured, and tap **Broadcast**.
+- Connected phones receive and display the broadcast automatically with your role badge.
+
+### Step 4 — Offline Study Notes (`Notes` Tab)
+- Tap the blue **Note (+)** button, choose a subject (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`), and tap **Share Note**.
+- Nearby phones store the note in their local Room database so it stays readable offline anytime.
+
+### Step 5 — Peer-to-Peer File Sharing (`Files` Tab)
+- Select a **`(Live)`** connected peer chip.
+- Tap **Pick & Send File** and choose any small file (**up to 64 KiB** for BLE GATT chunk streaming).
+- Watch chunk progress (`x/y chunks`, `0–100%`) complete. Received files are saved inside the app under `filesDir/received/`.

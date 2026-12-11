@@ -6,32 +6,61 @@
 
 ## 1. Multi-Module Gradle Dependency Graph
 
-Each layer enforces strict dependency boundaries so pure protocol and routing logic can be tested on the JVM without Android dependencies, while UI screens remain completely decoupled from Android Bluetooth APIs and Room DAOs.
+Each layer enforces strict dependency boundaries so pure protocol and routing logic run on the JVM without Android dependencies, while UI screens remain completely decoupled from Android Bluetooth APIs and Room DAOs.
 
-```text
-                         :app
-         (BitChatApplication, MainActivity,
-        AppShellViewModel, MeshForegroundService)
-          /      |          |         |       \
-         v       v          v         v        v
-  :feature:chat  :feature:announcements  :feature:notes  :feature:files  :feature:mesh
-         \        |          |         |        /
-          +-------+----------+---------+-------+
-                  |                    |
-                  v                    v
-            :core:domain            :core:ui
-        (MeshSessionController,   (Material 3 Theme,
-         CampusMeshRepository)     CampusComponents)
-         /     |       |     \
-        v      v       v      v
- :core:bluetooth  :core:database  :core:mesh  :core:protocol
-        \               |            /             ^
-         +--------------+-----------+              |
-                        |                          |
-                        +--------------------------+
+```mermaid
+flowchart TB
+    APP[":app<br/>(MainActivity, BitChatApplication, MeshForegroundService)"]
+
+    F_CHAT[":feature:chat<br/>(Direct & Group Messaging)"]
+    F_ANN[":feature:announcements<br/>(Department Broadcasts)"]
+    F_NOTES[":feature:notes<br/>(Shared Study Notes)"]
+    F_FILES[":feature:files<br/>(P2P Chunked File Share)"]
+    F_MESH[":feature:mesh<br/>(Mesh Control & Diagnostics)"]
+
+    UI[":core:ui<br/>(Material 3 Theme, Gradients, Components)"]
+    DOMAIN[":core:domain<br/>(MeshSessionController, CampusMeshRepository)"]
+
+    BLE[":core:bluetooth<br/>(GATT Client/Server, Scanner, Advertiser, BleAdapterMonitor)"]
+    DB[":core:database<br/>(Room 2.6.1 BitChatDatabase, DataStore Identity & Profile)"]
+    MESH[":core:mesh<br/>(MeshRouter, AckManager, DuplicateCache, Simulation)"]
+    PROTO[":core:protocol<br/>(Binary MeshPacket Codec, AppPayloadCodec)"]
+
+    APP --> F_CHAT
+    APP --> F_ANN
+    APP --> F_NOTES
+    APP --> F_FILES
+    APP --> F_MESH
+    APP --> DOMAIN
+    APP --> UI
+
+    F_CHAT --> DOMAIN
+    F_CHAT --> UI
+    F_ANN --> DOMAIN
+    F_ANN --> UI
+    F_NOTES --> DOMAIN
+    F_NOTES --> UI
+    F_FILES --> DOMAIN
+    F_FILES --> UI
+    F_FILES --> PROTO
+    F_MESH --> DOMAIN
+    F_MESH --> BLE
+    F_MESH --> UI
+
+    DOMAIN --> BLE
+    DOMAIN --> DB
+    DOMAIN --> MESH
+    DOMAIN --> PROTO
+
+    BLE --> MESH
+    BLE --> PROTO
+    DB --> MESH
+    MESH --> PROTO
 ```
 
-### Module Responsibilities
+---
+
+## 2. Module Responsibilities
 
 | Module | Type | Responsibility | Key Files |
 |---|---|---|---|
@@ -39,70 +68,160 @@ Each layer enforces strict dependency boundaries so pure protocol and routing lo
 | **`:core:mesh`** | Pure JVM | Controlled-flooding router (`MeshRouter`), `DuplicateCache`, `ForwardingQueue`, `AckManager`, `RetryPolicy`, `PacketTransport`, `LocalPeerIdentity`, and deterministic multi-node simulation harness. | `MeshRouter.kt`, `AckManager.kt`, `LocalPeerIdentity.kt`, `MeshSimulationTest.kt` |
 | **`:core:bluetooth`** | Android Library | Android BLE Central + Peripheral GATT transport, scan/advertise lifecycle, MTU negotiation, frame fragmentation/reassembly, `BleCapabilities` (including Location service check on Android 8–11), live `BleAdapterMonitor` (`ACTION_STATE_CHANGED`), and typed `BleStartResult`. | `BleConnectionManager.kt`, `BleMeshEngine.kt`, `BleAdapterMonitor.kt`, `BleStartResult.kt` |
 | **`:core:database`** | Android Library | Local persistence via **Room 2.6.1** (`BitChatDatabase`, 6 entities, 6 DAOs) and **DataStore** (`DataStoreLocalIdentityStore` for 128-bit random `PeerId`, `UserProfileStore` for campus name/department/role). | `BitChatDatabase.kt`, `PeerEntity.kt`, `MessageEntity.kt`, `DatabaseModule.kt` |
-| **`:core:domain`** | Android Library | Application-scoped `MeshSessionController` (Hilt singleton bridging `BleMeshEngine` + Bluetooth OFF recovery) and `CampusMeshRepository` (single source of truth wiring inbound `MeshEvent`s ↔ Room DAOs + BLE chunked file reassembly). | `MeshSessionController.kt`, `CampusMeshRepository.kt`, `CampusModels.kt` |
-| **`:core:ui`** | Android Compose | Material 3 campus theme (organic forest palette + dark mode) and shared UI primitives (`PeerAvatar`, `SignalBars`, `CampusTagChip`, `SectionCard`). | `Theme.kt`, `Color.kt`, `CampusComponents.kt` |
+| **`:core:domain`** | Android Library | Application-scoped `MeshSessionController` (Hilt singleton bridging `BleMeshEngine` + Bluetooth OFF recovery) and `CampusMeshRepository` (single source of truth wiring inbound `MeshEvent`s to Room DAOs + BLE chunked file reassembly). | `MeshSessionController.kt`, `CampusMeshRepository.kt`, `CampusModels.kt` |
+| **`:core:ui`** | Android Compose | Material 3 campus theme, vibrant gradients, deterministic peer avatar colors, tag color mappings, and reusable cards. | `Theme.kt`, `Color.kt`, `CampusComponents.kt` |
 | **`:feature:mesh`** | Feature Compose | Start/stop foreground BLE mesh, **Turn On Bluetooth** (`ACTION_REQUEST_ENABLE`), Location Services prompt, runtime permissions, profile editor, nearby peer list with signal bars, and live telemetry feed. | `MeshScreen.kt`, `MeshViewModel.kt` |
-| **`:feature:chat`** | Feature Compose | 1-on-1 direct & group mesh conversations, search, `All / Unread / Groups / Direct` filters, create group channel dialog, message bubbles with `Queued / Relayed / Delivered ✓✓ / Failed` ACK status. | `ChatScreen.kt`, `ChatViewModel.kt` |
+| **`:feature:chat`** | Feature Compose | 1-on-1 direct & group mesh conversations, search, `All / Unread / Groups / Direct` filters, create group channel dialog, message bubbles with `Queued / Relayed / Delivered / Failed` ACK status. | `ChatScreen.kt`, `ChatViewModel.kt` |
 | **`:feature:announcements`** | Feature Compose | Role-tagged campus & departmental broadcasts (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) propagated via multi-hop `sendBroadcast`. | `AnnouncementsScreen.kt`, `AnnouncementsViewModel.kt` |
 | **`:feature:notes`** | Feature Compose | Offline study notes categorized by subject (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`) with full reader modal and BLE broadcast sharing. | `NotesScreen.kt`, `NotesViewModel.kt` |
 | **`:feature:files`** | Feature Compose | Android Storage Access Framework document picker (`OpenDocument`), 1.5 KiB Base64 chunking over BLE GATT (up to 64 KiB inline), live progress tracking, and local saving under `filesDir/received/`. | `FilesScreen.kt`, `FilesViewModel.kt` |
-| **`:app`** | Android App | `@HiltAndroidApp` entry point, 5-tab Material 3 navigation shell (`Chats`, `Broadcasts`, `Notes`, `Files`, `Mesh`), top live status pill, and `MeshForegroundService`. | `MainActivity.kt`, `BitChatApplication.kt`, `MeshForegroundService.kt` |
+| **`:app`** | Android App | `@HiltAndroidApp` entry point, 5-tab Material 3 navigation shell, adaptive launcher icon, top live status pill, and `MeshForegroundService`. | `MainActivity.kt`, `BitChatApplication.kt`, `MeshForegroundService.kt` |
 
 ---
 
-## 2. End-to-End Data & Packet Flow
+## 3. Multi-Hop Packet Delivery & End-to-End ACK Sequence
 
-### Outbound Message / Broadcast Flow
-1. **UI Layer (`:feature:*`)** invokes a ViewModel action (e.g., `ChatViewModel.sendMessage(text)`).
-2. **`CampusMeshRepository` (`:core:domain`)** immediately persists the message into **Room (`MessageDao`)** with `DeliveryStatus.QUEUED` so the UI stays responsive even offline.
-3. **`AppPayloadCodec` (`:core:protocol`)** serializes the typed `AppPayload` into UTF-8 JSON bytes (`<= 4020 B`).
-4. **`MeshSessionController` → `BleMeshEngine` → `MeshRouter` (`:core:mesh`)** wraps it in a `MeshPacket` (`TTL = 5`, unique 16-byte `packetId` + `messageId`), sends via `BlePacketTransport`, and schedules retries/ACK tracking for direct messages.
-5. **`BleConnectionManager` (`:core:bluetooth`)** fragments frames to fit GATT MTU (`FrameFragmenter`) and writes to connected peer characteristics (`GattOperationQueue`).
+```mermaid
+sequenceDiagram
+    participant UI as ChatScreen / ViewModel
+    participant Repo as CampusMeshRepository
+    participant Room as Room BitChatDatabase
+    participant Router as MeshRouter (Phone A)
+    participant Relay as MeshRouter (Phone B Relay)
+    participant Dest as MeshRouter + Repo (Phone C)
 
-### Inbound Packet & Delivery ACK Flow
-1. **`BleGattServer` / `BleGattClient`** receives BLE bytes → `FrameReassembler` reconstructs the logical frame → `PacketCodec` validates the 76-byte binary header.
-2. **`MeshRouter`** checks `DuplicateCache` and decrements TTL once if relaying to other peers (never forwarding back to the ingress peer).
-3. If addressed to this device or `PeerId.BROADCAST`:
-   - `MeshRouter` emits `MeshEvent.MessageDelivered` (and automatically sends an `ACK` packet for direct `DATA` packets).
-   - `CampusMeshRepository` decodes `AppPayload` and upserts into Room (`PeerDao`, `MessageDao`, `AnnouncementDao`, `SharedNoteDao`, or `FileTransferDao`), triggering reactive UI updates via Kotlin `Flow`.
-4. When the sender receives `MeshEvent.EndToEndAckReceived`, `MessageDao.updateDeliveryStatusByMeshId(...)` updates the message badge from **Queued / Relayed** → **Delivered ✓✓**.
-
----
-
-## 3. Room Database Schema (`BitChatDatabase`)
-
-| Table | Primary Key | Purpose |
-|---|---|---|
-| `peers` | `peerId` (32-char hex) | Discovered & cached campus peers (`displayName`, `department`, `role`, `rssi`, `signalBars`, `hopCount`, `isOnline`) |
-| `conversations` | `id` (`dm-<peerId>` or `room-<id>`) | Direct & group chat summaries, `unreadCount`, `relaySummary`, `lastActivityEpochMs` |
-| `messages` | `id` (indexed `conversationId`, `meshMessageId`) | Chat messages with `deliveryStatus` (`QUEUED`, `RELAYED`, `DELIVERED`, `FAILED`) & attachment metadata |
-| `announcements` | `id` | Role-tagged departmental/emergency broadcasts (`featured`, `tag`, `authorRole`) |
-| `shared_notes` | `id` | Categorized offline study notes (`category`, `title`, `content`, `sizeBytes`) |
-| `file_transfers` | `id` | Incoming/outgoing BLE chunk transfer progress (`totalChunks`, `receivedChunks`, `localPath`, `status`) |
+    UI->>Repo: sendMessage(conversationId, text)
+    Repo->>Room: upsert(MessageEntity, status = QUEUED)
+    Repo->>Router: sendDirect(peerC, AppPayload.DirectText)
+    Router->>Relay: BLE GATT Write (MeshPacket TTL=5)
+    Relay-->>Router: PacketRelayed telemetry
+    Repo->>Room: updateDeliveryStatus(RELAYED)
+    Note over Relay: Check DuplicateCache,<br/>decrement TTL=4, never echo to Phone A
+    Relay->>Dest: BLE GATT Forward (MeshPacket TTL=4)
+    Dest->>Dest: Deliver to CampusMeshRepository & save in Room
+    Dest->>Relay: Send End-to-End ACK packet
+    Relay->>Router: Forward ACK packet
+    Router-->>Repo: MeshEvent.EndToEndAckReceived
+    Repo->>Room: updateDeliveryStatus(DELIVERED)
+    Room-->>UI: Flow emits "Delivered ✓✓"
+```
 
 ---
 
-## 4. BLE Reliability & Hardware Precondition Fixes
+## 4. Mesh Lifecycle & Bluetooth Fault-Recovery State Machine
 
-This codebase resolves the runtime issues identified in the earlier prototype:
-1. **Bluetooth OFF Detection (`BleCapabilities` + `BleConnectionManager.startWithResult()`):** Checks `BluetoothAdapter.isEnabled` *before* touching GATT/scanner and surfaces `BleStartResult.BluetoothDisabled` instead of a generic error.
-2. **One-Tap Bluetooth Recovery (`MeshScreen.kt`):** Displays an actionable **Turn On Bluetooth** button (`BluetoothAdapter.ACTION_REQUEST_ENABLE`) plus **BT Settings** fallback.
-3. **Live Adapter Monitoring (`BleAdapterMonitor.kt`):** Listens to `BluetoothAdapter.ACTION_STATE_CHANGED` so turning Bluetooth OFF mid-session cleanly stops the foreground service and updates UI state immediately.
-4. **Android 8–11 Location Services Gate:** Explicitly checks `LocationManagerCompat.isLocationEnabled()` on API 26–30 and offers an **Enable Location** action.
-5. **Clean Failure Rollback:** If GATT server and scanner both fail, `BleConnectionManager` cancels `scanJob` and resets `started = false` so retries always start cleanly.
+```mermaid
+stateDiagram-v2
+    [*] --> Stopped
+    Stopped --> PermissionRequired: Missing BLE / Location Permissions
+    Stopped --> BluetoothDisabled: BluetoothAdapter.isEnabled == false
+    Stopped --> LocationServicesDisabled: API < 31 & GPS/Location OFF
+    Stopped --> Starting: All preconditions satisfied
+
+    PermissionRequired --> Starting: Permissions granted
+    BluetoothDisabled --> Starting: User taps "Turn On Bluetooth"
+    LocationServicesDisabled --> Starting: Location enabled
+
+    Starting --> Running: GATT server or BLE scanner active
+    Starting --> Failed: Hardware unsupported / GATT & scan both failed
+
+    Running --> BluetoothDisabled: System Bluetooth toggled OFF (BleAdapterMonitor)
+    Running --> Stopped: User taps Stop / Notification action
+    Failed --> Starting: User taps Try Again
+```
 
 ---
 
-## 5. Build, Test & Device Deployment
+## 5. Room Database Entity-Relationship Schema (`BitChatDatabase`)
 
-```bash
-# Run all JVM & Android unit tests across all modules
-./gradlew test
+```mermaid
+erDiagram
+    PEERS {
+        string peerId PK
+        string displayName
+        string department
+        string role
+        string campus
+        boolean isOnline
+        int rssi
+        int signalBars
+        int hopCount
+        long lastSeenEpochMs
+    }
 
-# Build debug APK
-./gradlew assembleDebug
+    CONVERSATIONS {
+        string id PK
+        string title
+        string subtitle
+        boolean isGroup
+        string peerId
+        int memberCount
+        int unreadCount
+        string lastMessagePreview
+        string relaySummary
+        long lastActivityEpochMs
+    }
 
-# Install & launch on a connected Android phone via ADB
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
+    MESSAGES {
+        string id PK
+        string meshMessageId
+        string conversationId
+        string senderPeerId
+        string senderName
+        boolean isFromMe
+        string body
+        string attachmentName
+        long attachmentSizeBytes
+        string deliveryStatus
+        string relayNote
+        long sentAtEpochMs
+    }
+
+    ANNOUNCEMENTS {
+        string id PK
+        string tag
+        string title
+        string body
+        string authorName
+        string authorRole
+        string authorPeerId
+        boolean featured
+        long createdAtEpochMs
+    }
+
+    SHARED_NOTES {
+        string id PK
+        string category
+        string title
+        string description
+        string content
+        string authorName
+        string authorPeerId
+        long sizeBytes
+        boolean availableOffline
+        long createdAtEpochMs
+    }
+
+    FILE_TRANSFERS {
+        string id PK
+        string direction
+        string peerId
+        string peerName
+        string fileName
+        string mimeType
+        long sizeBytes
+        string localPath
+        string status
+        int progressPercent
+        int totalChunks
+        int receivedChunks
+        long createdAtEpochMs
+        long updatedAtEpochMs
+    }
+
+    PEERS ||--o{ CONVERSATIONS : "participates in"
+    CONVERSATIONS ||--o{ MESSAGES : "contains"
+    PEERS ||--o{ ANNOUNCEMENTS : "broadcasts"
+    PEERS ||--o{ SHARED_NOTES : "shares"
+    PEERS ||--o{ FILE_TRANSFERS : "exchanges"
 ```

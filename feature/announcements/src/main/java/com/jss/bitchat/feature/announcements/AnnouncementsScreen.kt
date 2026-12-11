@@ -32,15 +32,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jss.bitchat.core.domain.model.CampusAnnouncement
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
+import com.jss.bitchat.core.ui.components.GradientHeroBanner
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatEpochTime
+import com.jss.bitchat.core.ui.theme.BroadcastGradient
+import com.jss.bitchat.core.ui.theme.CampusViolet
+import com.jss.bitchat.core.ui.theme.categoryColorsFor
 
 private val ANNOUNCEMENT_TAGS = listOf("All", "Department", "Academic", "Campus Update", "Emergency", "Community")
 
@@ -61,8 +66,8 @@ fun AnnouncementsScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = viewModel::openCreateDialog,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                containerColor = CampusViolet,
+                contentColor = Color.White
             ) {
                 Icon(Icons.Outlined.Campaign, contentDescription = "Broadcast announcement")
             }
@@ -76,14 +81,11 @@ fun AnnouncementsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Text(
-                    text = "Department & Campus Broadcasts",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    text = "Role-tagged announcements propagated across JSSATE via multi-hop BLE flooding.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                GradientHeroBanner(
+                    brush = BroadcastGradient,
+                    eyebrow = "Role-Based Multi-Hop",
+                    title = "Campus Broadcasts",
+                    subtitle = "Department alerts & emergency notices flooded across nearby BLE phones (TTL 5)."
                 )
             }
 
@@ -117,23 +119,23 @@ fun AnnouncementsScreen(
 
 @Composable
 private fun AnnouncementCard(item: CampusAnnouncement) {
+    val palette = categoryColorsFor(item.tag)
     val bg = if (item.featured) {
-        MaterialTheme.colorScheme.primaryContainer
+        palette.container.copy(alpha = 0.45f)
     } else {
         MaterialTheme.colorScheme.surface
     }
-    SectionCard(containerColor = bg) {
+    SectionCard(
+        containerColor = bg,
+        accentColor = palette.accent
+    ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CampusTagChip(
-                    text = item.tag,
-                    warm = item.tag.equals("Emergency", ignoreCase = true) ||
-                        item.tag.equals("Department", ignoreCase = true)
-                )
+                CampusTagChip(text = item.tag)
                 Text(
                     text = formatEpochTime(item.createdAtEpochMs),
                     style = MaterialTheme.typography.labelSmall,
@@ -153,7 +155,7 @@ private fun AnnouncementCard(item: CampusAnnouncement) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PeerAvatar(name = item.authorName, size = 26.dp)
+                PeerAvatar(name = item.authorName, size = 28.dp)
                 Text(
                     text = "${item.authorName} · ${item.authorRole}",
                     style = MaterialTheme.typography.labelMedium

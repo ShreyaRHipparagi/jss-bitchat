@@ -61,7 +61,9 @@ import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatEpochTime
 import com.jss.bitchat.core.ui.theme.AlertRed
+import com.jss.bitchat.core.ui.theme.CampusSecondary
 import com.jss.bitchat.core.ui.theme.LiveGreen
+import com.jss.bitchat.core.ui.theme.avatarPaletteFor
 
 @Composable
 fun ChatScreen(
@@ -214,8 +216,14 @@ private fun ConversationRow(
     conversation: CampusConversation,
     onClick: () -> Unit
 ) {
+    val accent = when {
+        conversation.unreadCount > 0 -> LiveGreen
+        conversation.isGroup -> CampusSecondary
+        else -> null
+    }
     SectionCard(
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier.clickable(onClick = onClick),
+        accentColor = accent
     ) {
         Row(
             modifier = Modifier
@@ -421,7 +429,8 @@ private fun MessageBubble(message: CampusMessage) {
             Text(
                 text = message.senderName,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                color = avatarPaletteFor(message.senderName).content,
                 modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
             )
         }

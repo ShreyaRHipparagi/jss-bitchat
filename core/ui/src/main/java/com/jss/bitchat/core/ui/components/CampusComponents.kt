@@ -1,12 +1,15 @@
 package com.jss.bitchat.core.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,14 +26,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.jss.bitchat.core.ui.theme.CampusWarmAccent
-import com.jss.bitchat.core.ui.theme.CampusWarmContainer
 import com.jss.bitchat.core.ui.theme.LiveGreen
+import com.jss.bitchat.core.ui.theme.avatarPaletteFor
+import com.jss.bitchat.core.ui.theme.categoryColorsFor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,10 +43,13 @@ import java.util.Locale
 fun PeerAvatar(
     name: String,
     isOnline: Boolean = false,
-    size: Dp = 40.dp,
-    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer
+    size: Dp = 42.dp,
+    containerColor: Color? = null,
+    contentColor: Color? = null
 ) {
+    val palette = avatarPaletteFor(name)
+    val bg = containerColor ?: palette.container
+    val fg = contentColor ?: palette.content
     val initials = name.trim()
         .split(Regex("\\s+"))
         .filter { it.isNotEmpty() }
@@ -55,20 +62,21 @@ fun PeerAvatar(
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(containerColor),
+                .background(bg)
+                .border(1.5.dp, palette.accent.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = initials,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = contentColor
+                color = fg
             )
         }
         if (isOnline) {
             Box(
                 modifier = Modifier
-                    .size(11.dp)
+                    .size(12.dp)
                     .align(Alignment.BottomEnd)
                     .clip(CircleShape)
                     .background(LiveGreen)
@@ -92,7 +100,7 @@ fun SignalBars(bars: Int, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .width(3.dp)
                     .height((4 + i * 2).dp)
-                    .clip(RoundedCornerShape(1.dp))
+                    .clip(RoundedCornerShape(1.5.dp))
                     .background(
                         if (active) LiveGreen
                         else MaterialTheme.colorScheme.outline
@@ -108,19 +116,18 @@ fun CampusTagChip(
     warm: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (warm) CampusWarmContainer else MaterialTheme.colorScheme.primaryContainer
-    val fg = if (warm) CampusWarmAccent else MaterialTheme.colorScheme.primary
+    val colors = categoryColorsFor(if (warm) "emergency" else text)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = bg
+        color = colors.container
     ) {
         Text(
             text = text.uppercase(Locale.ROOT),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = fg
+            color = colors.content
         )
     }
 }
@@ -129,16 +136,81 @@ fun CampusTagChip(
 fun SectionCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surface,
+    accentColor: Color? = null,
     content: @Composable () -> Unit
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        content()
+        if (accentColor != null) {
+            Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                Box(
+                    modifier = Modifier
+                        .width(5.dp)
+                        .fillMaxHeight()
+                        .background(accentColor)
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    content()
+                }
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+@Composable
+fun GradientHeroBanner(
+    brush: Brush,
+    eyebrow: String,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(brush)
+            .padding(18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = eyebrow.uppercase(Locale.ROOT),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.82f)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.9f)
+                )
+            }
+            if (trailing != null) {
+                Spacer(modifier = Modifier.width(12.dp))
+                trailing()
+            }
+        }
     }
 }
 
