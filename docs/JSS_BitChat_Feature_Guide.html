@@ -1,0 +1,168 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>JSS BitChat | Feature Guide</title>
+<style>
+@page { size: A4; margin: 15mm 15mm 16mm 15mm; }
+* { box-sizing: border-box; }
+body { margin:0; color:#162f35; background:#fff; font-family: Arial, Helvetica, sans-serif; font-size:10pt; line-height:1.45; }
+h1,h2,h3,p { margin-top:0; }
+h1 { font-size:30pt; line-height:1.05; letter-spacing:-.7px; margin-bottom:12px; }
+h2 { font-size:21pt; margin:0 0 7px; letter-spacing:-.35px; color:#123c41; }
+h3 { font-size:12pt; color:#116b68; margin:0 0 5px; }
+p { margin:0 0 8px; }
+.page { position:relative; page-break-after:always; min-height:263mm; }
+.page:last-child { page-break-after:auto; }
+.kicker { text-transform:uppercase; letter-spacing:1.7px; font-size:8pt; font-weight:bold; color:#16817b; margin-bottom:10px; }
+.lead { font-size:12pt; color:#4d6669; line-height:1.5; max-width:165mm; }
+.rule { height:3px; background:#79d8c0; width:27mm; border-radius:2px; margin:12px 0 16px; }
+.brand { display:flex; align-items:center; gap:9px; font-weight:bold; color:#126962; letter-spacing:.4px; font-size:9pt; margin-bottom:22px; }
+.brand-mark { width:24px; height:24px; border-radius:8px; display:inline-block; background:#116c67; color:white; text-align:center; line-height:24px; font-size:12pt; }
+.cover { padding-top:9mm; }
+.cover h1 { font-size:37pt; max-width:145mm; }
+.cover .lead { max-width:145mm; }
+.pill { display:inline-block; padding:5px 10px; margin:3px 5px 3px 0; background:#edf8f4; color:#11645f; border-radius:20px; font-size:8pt; font-weight:bold; }
+.cover-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:9px; margin-top:16px; }
+.thumb { border:1px solid #d5e5e2; border-radius:10px; overflow:hidden; background:#f5faf9; }
+.thumb img { width:100%; height:64mm; object-fit:cover; object-position:top; display:block; }
+.thumb span { display:block; padding:7px 9px; font-size:8pt; font-weight:bold; color:#31565a; }
+.note { padding:10px 12px; background:#edf8f4; border-left:3px solid #1b9685; border-radius:4px; color:#32595a; margin:9px 0; }
+.warn { background:#fff6e7; border-left-color:#e0a33e; }
+.columns { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.card { padding:12px 13px; border:1px solid #dbe9e6; border-radius:9px; background:#fbfdfc; margin:8px 0; }
+.card p:last-child { margin-bottom:0; }
+ul,ol { padding-left:19px; margin:5px 0 9px; }
+li { margin:3px 0; }
+.feature { display:grid; grid-template-columns:89mm 1fr; gap:11mm; margin-top:12px; align-items:start; }
+.feature.reverse { grid-template-columns:1fr 89mm; }
+.feature.reverse .shot { order:2; }
+.shot { border:1px solid #d4e2df; border-radius:11px; overflow:hidden; background:#eef4f3; padding:5px; }
+.shot img { display:block; width:100%; max-height:177mm; object-fit:contain; object-position:top; border-radius:7px; }
+.caption { padding:5px 3px 2px; font-size:7.5pt; color:#607779; text-align:center; }
+.steps { counter-reset:item; list-style:none; padding:0; }
+.steps li { counter-increment:item; position:relative; padding:0 0 8px 29px; }
+.steps li:before { content:counter(item); position:absolute; left:0; top:0; width:20px;height:20px;border-radius:50%;background:#d9f2e9;color:#0d7067;text-align:center;line-height:20px;font-size:8pt;font-weight:bold; }
+.small { color:#607779; font-size:8.5pt; }
+.footer { position:absolute; left:0; right:0; bottom:0; padding-top:6px; border-top:1px solid #dce9e6; color:#789092; font-size:7.5pt; display:flex; justify-content:space-between; }
+.label { color:#176c68; font-size:8pt; text-transform:uppercase; letter-spacing:1px; font-weight:bold; }
+.two-shot { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:10px 0; }
+.two-shot .shot img { max-height:103mm; }
+</style></head><body>
+<section class="page cover">
+  <div class="brand"><span class="brand-mark">B</span> JSS BITCHAT · FIELD GUIDE</div>
+  <div class="kicker">Nearby communication over Bluetooth</div>
+  <h1>Stay connected<br>around campus.</h1>
+  <div class="rule"></div>
+  <p class="lead">A practical guide to chats, campus broadcasts, voice calls, shared study notes, file transfers, and the Bluetooth mesh that connects them.</p>
+  <p style="margin:13px 0 8px"><span class="pill">No internet required for local mesh use</span><span class="pill">Android app</span><span class="pill">Messages can relay across peers</span></p>
+  <div class="cover-grid">
+    <div class="thumb"><img src="assets/feature-guide/01-chats.png"><span>01 · Chats</span></div>
+    <div class="thumb"><img src="assets/feature-guide/02-broadcasts.png"><span>02 · Campus broadcasts</span></div>
+    <div class="thumb"><img src="assets/feature-guide/03-notes.png"><span>03 · Study notes</span></div>
+    <div class="thumb"><img src="assets/feature-guide/04-files.png"><span>04 · File sharing</span></div>
+    <div class="thumb"><img src="assets/feature-guide/05-mesh.png"><span>05 · Bluetooth mesh</span></div>
+    <div class="thumb"><img src="assets/feature-guide/06-call-unavailable.png"><span>06 · Call screen and range state</span></div>
+  </div>
+  <div class="note" style="margin-top:15px"><b>How to read this guide:</b> The screenshots show the app running on Android. Sample names and content may be demo data; peer availability changes with nearby devices and Bluetooth conditions.</div>
+  <div class="footer"><span>JSS BitChat · Feature Guide</span><span>December 2026</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">01 · Get connected</div><h2>Quick start</h2><div class="rule"></div>
+  <p class="lead">Start the mesh on both phones, allow the requested Android permissions, and keep the devices close while they discover one another.</p>
+  <div class="columns" style="margin-top:12px">
+   <div><h3>First-time setup</h3><ol class="steps">
+    <li><b>Enable Bluetooth</b> on each Android phone. Keep Bluetooth on while using BitChat.</li>
+    <li><b>Allow Nearby devices</b> when Android asks. Older Android versions may also request Location for Bluetooth scanning.</li>
+    <li><b>Allow microphone access</b> to place or answer voice calls.</li>
+    <li><b>Allow notifications</b> so incoming calls and mesh status can alert you when the app is in the background.</li>
+    <li>Open <b>Mesh</b> and tap <b>Start Mesh</b> on both phones. Wait for each peer to appear as live.</li>
+   </ol></div>
+   <div><div class="card"><h3>What each connection state means</h3><p><b>Live / Connected:</b> the peer is currently reachable over Bluetooth.</p><p><b>Cached / Offline:</b> the app remembers the peer, but it is not reachable now. A cached profile does not mean messages or calls can reach it.</p><p><b>Mesh Off:</b> discovery and transmission are stopped on this phone.</p></div><div class="note warn"><b>Range matters.</b> Bluetooth range varies with phones, walls, interference, and body placement. Keep devices nearby during setup and testing.</div></div>
+  </div>
+  <div class="label" style="margin-top:10px">A useful demo setup</div>
+  <div class="card"><p>Put two phones within a few metres, enable Bluetooth, grant permissions, and start Mesh on both. Confirm each phone shows the other as live before sending a message or starting a call. To demonstrate message relaying, place a third running phone between two peers and confirm the relay path using the Mesh status; walls and radio conditions can change the result.</p></div>
+  <div class="note"><b>Battery and background behavior:</b> Android may restrict background activity. Keep the mesh foreground notification visible during a demo and disable aggressive battery restrictions for BitChat if the device pauses Bluetooth work.</div>
+  <div class="footer"><span>Setup · permissions · peer status</span><span>JSS BitChat</span></div>
+</section>
+
+<section class="page">
+ <div class="kicker">02 · One-to-one and rooms</div><h2>Chats</h2><div class="rule"></div>
+ <div class="feature">
+  <div class="shot"><img src="assets/feature-guide/01-chats.png"><div class="caption">Chats tab: conversations and filters</div></div>
+  <div><p class="lead">Use Chats for direct conversations and group rooms. The list brings direct and room conversations together so you can return to active threads quickly.</p>
+   <div class="card"><h3>Find a conversation</h3><ul><li>Search for a person or room.</li><li>Use the conversation filters to focus on direct messages, groups, or unread threads.</li><li>Open a conversation to view the thread and compose a message.</li></ul></div>
+   <div class="card"><h3>Send a direct message</h3><ol><li>Make sure Mesh is running and the recipient is live.</li><li>Open the recipient’s conversation, type a message, and send.</li><li>Check the delivery state in the thread. Delivery requires a working Bluetooth route and may take time if peers relay traffic.</li></ol></div>
+   <div class="note"><b>Multi-hop:</b> Text and broadcast packets are designed to be relayed by participating mesh peers. A relay phone must be running BitChat with Mesh active, and a usable Bluetooth path must exist.</div>
+   <p class="small">The list may contain cached conversations even when their peer is currently offline. Queueing or showing a cached conversation does not prove it has been delivered.</p>
+  </div>
+ </div>
+ <div class="footer"><span>Chats · search · filters · delivery state</span><span>JSS BitChat</span></div>
+</section>
+
+<section class="page">
+ <div class="kicker">03 · Reach a group</div><h2>Campus broadcasts</h2><div class="rule"></div>
+ <div class="feature reverse">
+  <div><p class="lead">Publish an announcement for nearby BitChat users. Both the campaign icon in the banner at the top and the floating button at the lower-right open the broadcast composer.</p>
+   <div class="card"><h3>Create and publish</h3><ol><li>Tap the floating broadcast icon.</li><li>Choose a category: Department, Academic, Campus Update, Emergency, or Community.</li><li>Enter a headline and message. Both fields are required.</li><li>Optionally pin it as a featured broadcast, then tap <b>Broadcast</b>.</li></ol></div>
+   <div class="card"><h3>Browse the feed</h3><p>Use the category chips to filter the feed. Each card shows its category, headline, message, author, and time.</p></div>
+   <div class="note warn"><b>Emergency use:</b> BitChat broadcasts depend on participating nearby devices and Bluetooth connectivity. They are not a guaranteed emergency alert service and do not replace official campus or emergency channels.</div>
+   <p class="small">A published broadcast can propagate through the mesh while peers are available. It does not provide the same recipient-by-recipient delivery confirmation as a direct chat.</p>
+  </div>
+  <div class="shot"><img src="assets/feature-guide/02-broadcasts.png"><div class="caption">Broadcast feed with create buttons in the banner and lower-right corner</div></div>
+ </div>
+ <div class="footer"><span>Broadcast feed · category filters · floating action button</span><span>JSS BitChat</span></div>
+</section>
+
+<section class="page">
+ <div class="kicker">04 · Voice</div><h2>Bluetooth voice calls</h2><div class="rule"></div>
+ <div class="feature">
+  <div class="shot"><img src="assets/feature-guide/06-call-unavailable.png"><div class="caption">Call screen example: peer unavailable or out of range</div></div>
+  <div><p class="lead">Start a call from a peer’s call button in Mesh or from a direct conversation. The call page shows the peer and call state.</p>
+   <div class="card"><h3>Calling flow</h3><ol><li>Start Mesh on both phones and confirm the other phone is live.</li><li>Tap the phone icon for that peer and allow microphone access.</li><li>The receiving phone gets an incoming call screen/notification with <b>Answer</b> and <b>Decline</b>. The incoming call uses the device ringtone.</li><li>After answering, use <b>Mute</b>, <b>Speaker/Earpiece</b>, and <b>End</b> controls as shown on the active call page.</li></ol></div>
+   <div class="note"><b>Screen off:</b> Incoming-call notification can open the full-screen call UI and wake/show it over the lock screen when Android grants full-screen intent access. If Android blocks this access, enable BitChat’s full-screen notifications in system settings; the notification remains the fallback.</div>
+   <div class="note warn"><b>Range and relays:</b> Call setup signals may travel through the mesh, but live audio requires a usable Bluetooth audio connection between the two calling phones. A third phone relaying messages does not guarantee it can bridge live call audio. Move the phones closer if the app reports the peer is unavailable.</div>
+   <p class="small">For incoming calls, also allow BitChat notifications. On recent Android versions, check the app’s notification and full-screen alert settings if the phone remains locked or only shows a notification.</p>
+  </div>
+ </div>
+ <div class="footer"><span>Call button · ringtone · answer/decline · in-call controls</span><span>JSS BitChat</span></div>
+</section>
+
+<section class="page">
+ <div class="kicker">05 · Keep learning offline</div><h2>Shared study notes</h2><div class="rule"></div>
+ <div class="feature reverse">
+  <div><p class="lead">Notes are stored locally so saved material remains available on the phone when no peer is connected. You can also create a note and share it over the Bluetooth mesh.</p>
+   <div class="card"><h3>Use notes</h3><ul><li>Filter by ISE / CS, AI &amp; ML, Mathematics, Electronics, or General.</li><li>Tap a note to open its full content.</li><li>Copy the note text from its detail view.</li><li>Use the add-note action in the header to create a title, description, category, and content.</li></ul></div>
+   <div class="note"><b>Offline cache:</b> “Offline” describes on-device availability. Sharing a new note still needs Mesh and an available Bluetooth route.</div>
+   <p class="small">Notes displayed on a newly installed demo build may be sample content. A peer’s note list depends on what has been received or stored on that device.</p>
+  </div>
+  <div class="shot"><img src="assets/feature-guide/03-notes.png"><div class="caption">Notes list with subject filters and cached items</div></div>
+ </div>
+ <div class="footer"><span>Notes · categories · offline cache · copy/share</span><span>JSS BitChat</span></div>
+</section>
+
+<section class="page">
+ <div class="kicker">06 · Share documents</div><h2>Peer-to-peer files</h2><div class="rule"></div>
+ <div class="feature">
+  <div class="shot"><img src="assets/feature-guide/04-files.png"><div class="caption">Files tab with peer selector and transfer queue</div></div>
+  <div><p class="lead">Choose a nearby peer, pick a document from Android’s file picker, then follow its progress in the transfer queue.</p>
+   <div class="card"><h3>Send a file</h3><ol><li>Start Mesh and choose a peer. Prefer a peer marked <b>Live</b>.</li><li>Tap <b>Pick &amp; Send File</b> and select a document.</li><li>Watch the queue for progress and completion.</li></ol></div>
+   <div class="card"><h3>Receive a file</h3><p>Incoming transfers appear in the queue. Accept or decline the transfer. Preview supported received content or open it with an Android app.</p></div>
+   <div class="note"><b>Transfer behavior:</b> Files are split into chunks for Bluetooth transport. A file queued while Mesh is off is not transmitted until a route becomes available. Keep both devices awake and nearby for reliable transfer.</div>
+   <p class="small">The Android document picker controls which files you grant to BitChat. Treat files from peers with the same care as other downloaded documents.</p>
+  </div>
+ </div>
+ <div class="footer"><span>Peer selection · Android picker · chunked transfer · receive queue</span><span>JSS BitChat</span></div>
+</section>
+
+<section class="page">
+ <div class="kicker">07 · Network and help</div><h2>Mesh, profile &amp; troubleshooting</h2><div class="rule"></div>
+ <div class="feature reverse">
+  <div><p class="lead">The Mesh page controls Bluetooth discovery and shows nearby or cached peer information. Keep it running while using local communication features.</p>
+   <div class="card"><h3>Mesh page</h3><ul><li>Tap <b>Start Mesh</b> to start foreground BLE discovery and peer communication; tap Stop when finished.</li><li>Check whether a peer is live or only cached/offline.</li><li>Review available connection and mesh status information.</li><li>Update your local profile name and role from the profile controls.</li></ul></div>
+   <div class="card"><h3>If something does not work</h3><ul><li><b>No peers:</b> enable Bluetooth, grant Nearby devices permission, start Mesh on both phones, and move closer.</li><li><b>Messages pending:</b> keep Mesh running; check that the recipient is online and a peer route is available.</li><li><b>Call unavailable:</b> confirm live peer status, microphone permission, and direct Bluetooth range.</li><li><b>Call not visible on lock screen:</b> allow BitChat notifications and full-screen alerts in Android settings.</li><li><b>File not moving:</b> keep phones nearby, Mesh active, and accept the incoming transfer.</li><li><b>Mesh pauses in background:</b> keep its foreground notification and review battery restrictions.</li></ul></div>
+   <p class="small"><b>Local network limits:</b> Bluetooth range, obstacles, power settings, and radio traffic affect delivery. BitChat cannot use the internet to bypass a missing Bluetooth route.</p>
+  </div>
+  <div class="shot"><img src="assets/feature-guide/05-mesh.png"><div class="caption">Mesh screen with Start/Stop and peer status</div></div>
+ </div>
+ <div class="footer"><span>Mesh controls · profile · troubleshooting</span><span>JSS BitChat</span></div>
+</section>
+</body></html>

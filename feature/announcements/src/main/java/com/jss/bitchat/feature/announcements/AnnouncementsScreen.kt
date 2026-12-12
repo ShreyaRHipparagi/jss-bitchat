@@ -43,6 +43,7 @@ import com.jss.bitchat.core.domain.model.CampusAnnouncement
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
 import com.jss.bitchat.core.ui.components.GradientHeroBanner
+import com.jss.bitchat.core.ui.components.HeroActionButton
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatEpochTime
@@ -76,7 +77,13 @@ fun AnnouncementsScreen(
                     eyebrow = "Role-Based Multi-Hop",
                     title = "Campus Broadcasts",
                     subtitle = "Share department updates and urgent notices with nearby devices over Bluetooth.",
-                    trailing = null
+                    trailing = {
+                        HeroActionButton(
+                            icon = Icons.Outlined.Campaign,
+                            contentDescription = "Create broadcast",
+                            onClick = viewModel::openCreateDialog
+                        )
+                    }
                 )
             }
 
@@ -96,7 +103,7 @@ fun AnnouncementsScreen(
                 item {
                     EmptyPlaceholderCard(
                         title = "No announcements in this category",
-                        subtitle = "Tap the broadcast icon to publish a department or emergency announcement over BLE mesh."
+                        subtitle = "Tap either broadcast icon to publish a department or emergency announcement over BLE mesh."
                     )
                 }
             } else {
