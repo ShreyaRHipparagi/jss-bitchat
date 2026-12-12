@@ -42,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -358,6 +360,7 @@ private fun FeaturesTabContent(
 
 @Composable
 private fun ArchitectureTabContent() {
+    val uriHandler = LocalUriHandler.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -366,9 +369,9 @@ private fun ArchitectureTabContent() {
         item {
             GradientHeroBanner(
                 brush = StudyNotesGradient,
-                eyebrow = "SIMPLE SYSTEM OVERVIEW",
-                title = "App Design & Architecture",
-                subtitle = "12 modular Kotlin packages keeping UI, Bluetooth networking, and local SQLite storage cleanly separated."
+                eyebrow = "IMPLEMENTATION GUIDE",
+                title = "How BitChat Works",
+                subtitle = "A short in-app map of the 12 Gradle modules. Open the linked GitHub guides for function-by-function flows and rendered Mermaid diagrams."
             )
         }
 
@@ -384,13 +387,13 @@ private fun ArchitectureTabContent() {
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    ArchLayerBox("1. App Screens (:app + 5 Feature Tabs)\nChats · Broadcasts · Notes · Files · Mesh · Hub · Profile", MaterialTheme.colorScheme.primaryContainer)
+                    ArchLayerBox("1. Android app + feature modules\nCompose screens collect ViewModel state and forward user actions", MaterialTheme.colorScheme.primaryContainer)
                     Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ArchLayerBox("2. Repository & Alerts (:core:domain)\nSaves offline, formats messages, and triggers popups", CampusSecondary.copy(alpha = 0.14f))
+                    ArchLayerBox("2. Domain (:core:domain)\nCoordinates use cases, Room writes, mesh session, and call state", CampusSecondary.copy(alpha = 0.14f))
                     Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ArchLayerBox("3. Storage & UI (:core:database + :core:ui)\nRoom SQLite DB (6 tables) · DataStore Profile · Material 3", CampusTeal.copy(alpha = 0.14f))
+                    ArchLayerBox("3. Local data + shared design (:core:database, :core:ui)\nRoom/SQLite content, DataStore identity/profile, Material 3 components", CampusTeal.copy(alpha = 0.14f))
                     Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ArchLayerBox("4. Bluetooth Mesh (:core:bluetooth + :mesh + :protocol)\n5-hop routing · Duplicate prevention · 512B BLE packets", CampusViolet.copy(alpha = 0.14f))
+                    ArchLayerBox("4. Network (:core:protocol, :core:mesh, :core:bluetooth)\nTyped packets, duplicate-aware routing, and BLE links to nearby peers", CampusViolet.copy(alpha = 0.14f))
                 }
             }
         }
@@ -399,10 +402,10 @@ private fun ArchitectureTabContent() {
             SectionCard(accentColor = CampusWarmAccent) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("How One Message Travels", style = MaterialTheme.typography.titleMedium)
-                    DemoCheckLine("1. Saved First", "Stored in your Room DB so nothing is lost even if Bluetooth is off.")
-                    DemoCheckLine("2. Header Added", "Adds a small 76-byte header (Sender ID, Receiver ID, Hop limit = 5).")
-                    DemoCheckLine("3. Sent Over BLE", "Splits large payloads cleanly into <= 512-byte Bluetooth chunks.")
-                    DemoCheckLine("4. Popup + Tick", "Other phone saves it, shows a popup, and sends back Delivered ✓✓.")
+                    DemoCheckLine("1. UI action", "A screen calls its ViewModel; the ViewModel runs suspend work in viewModelScope.")
+                    DemoCheckLine("2. Domain operation", "CampusMeshRepository validates input, creates a typed payload, and updates Room state.")
+                    DemoCheckLine("3. Packet + transport", "The protocol encodes a mesh packet; BLE links frame and carry it between ready peers.")
+                    DemoCheckLine("4. Remote state", "A receiving app decodes and stores the payload. Delivery state depends on ACKs, not a local save.")
                 }
             }
         }
@@ -411,10 +414,32 @@ private fun ArchitectureTabContent() {
             FeatureHighlightCard(
                 icon = Icons.Outlined.Layers,
                 accent = MaterialTheme.colorScheme.primary,
-                title = "12 Modular Packages",
-                tag = "Clean Code",
-                description = ":app, :core:protocol, :core:mesh, :core:bluetooth, :core:database, :core:domain, :core:ui, and 5 independent :feature:* tabs."
+                title = "12 Gradle Modules",
+                tag = "Source-linked",
+                description = ":app, six :core:* modules, and five :feature:* modules. Feature screens use domain APIs instead of accessing Room or Bluetooth directly."
             )
+        }
+
+        item {
+            SectionCard(accentColor = CampusTeal) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Continue with the detailed guides", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "GitHub renders the Mermaid diagrams in these Markdown files. The implementation guide links each flow to its Kotlin source.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = {
+                        uriHandler.openUri("https://github.com/ShreyaRHipparagi/jss-bitchat/blob/main/docs/IMPLEMENTATION_DESIGN.md")
+                    }) { Text("Open detailed implementation guide") }
+                    TextButton(onClick = {
+                        uriHandler.openUri("https://github.com/ShreyaRHipparagi/jss-bitchat/blob/main/ARCHITECTURE.md")
+                    }) { Text("Open HLD / LLD diagrams") }
+                    TextButton(onClick = {
+                        uriHandler.openUri("https://github.com/ShreyaRHipparagi/jss-bitchat/blob/main/README.md")
+                    }) { Text("Open README and feature map") }
+                }
+            }
         }
     }
 }

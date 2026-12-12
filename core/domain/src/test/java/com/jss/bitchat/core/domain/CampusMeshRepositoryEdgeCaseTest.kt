@@ -81,6 +81,25 @@ class CampusMeshRepositoryEdgeCaseTest {
 
     private val remotePeerId = PeerId("22222222222222222222222222222222")
 
+    private fun deliveredPayload(payload: AppPayload): MeshEvent.MessageDelivered {
+        val id = PacketIdGenerator().generateId()
+        return MeshEvent.MessageDelivered(
+            messageId = ByteArrayKey(id),
+            source = remotePeerId,
+            packet = MeshPacket(
+                protocolVersion = ProtocolLimits.PROTOCOL_VERSION,
+                packetId = id,
+                messageId = id,
+                sourceId = remotePeerId.toByteArray(),
+                destinationId = localPeerFlow.value!!.toByteArray(),
+                packetType = PacketType.DATA,
+                ttl = ProtocolLimits.INITIAL_TTL,
+                sequenceNumber = 1L,
+                payload = AppPayloadCodec.encode(payload)
+            )
+        )
+    }
+
     @Before
     fun setUp(): Unit = runBlocking {
         storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -269,6 +288,10 @@ class CampusMeshRepositoryEdgeCaseTest {
         )
         delay(50)
 
+        assertThat(fileTransferDao.findById(transferId)?.status)
+            .isEqualTo(TransferStatus.WAITING.wireValue)
+        repository.acceptTransfer(transferId)
+
         // 2. Corrupt base64 chunk and out-of-bounds index must not crash collector
         meshEventsFlow.emit(
             packetFor(AppPayload.FileChunk(transferId, chunkIndex = 0, totalChunks = 3, dataBase64 = "%%%NOT_BASE64%%%"))
@@ -316,6 +339,21 @@ class CampusMeshRepositoryEdgeCaseTest {
             bytes = oversized
         )
         assertThat(result.isFailure).isTrue()
+    }
+
+    @Test
+    fun `file send while mesh is stopped is rejected without a misleading waiting record`(): Unit = runBlocking {
+        val result = repository.sendFileToPeer(
+            peerId = remotePeerId.value,
+            peerName = "Rohan",
+            fileName = "notes.txt",
+            mimeType = "text/plain",
+            bytes = "notes".toByteArray()
+        )
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()?.message).contains("Start the Bluetooth mesh")
+        assertThat(fileTransferDao.observeAll().first()).isEmpty()
     }
 
     @Test
@@ -407,6 +445,11 @@ class CampusMeshRepositoryEdgeCaseTest {
         )
         delay(100)
 
+        assertThat(fileTransferDao.findById(transferId)?.status)
+            .isEqualTo(TransferStatus.WAITING.wireValue)
+        repository.acceptTransfer(transferId)
+        delay(100)
+
         val saved = fileTransferDao.findById(transferId)
         assertThat(saved).isNotNull()
         assertThat(saved!!.status).isEqualTo(TransferStatus.COMPLETED.wireValue)
@@ -428,6 +471,17 @@ class CampusMeshRepositoryEdgeCaseTest {
             // ACK offer + chunk 0, then fail chunk 1
             if (idx < 2) {
                 meshEventsFlow.emit(MeshEvent.EndToEndAckReceived(msgId, remotePeerId))
+                if (payload is AppPayload.FileOffer) {
+                    meshEventsFlow.emit(
+                        deliveredPayload(
+                            AppPayload.FileTransferDecision(
+                                transferId = payload.transferId,
+                                accepted = true,
+                                completed = false
+                            )
+                        )
+                    )
+                }
             } else {
                 meshEventsFlow.emit(MeshEvent.MessageDeliveryFailed(msgId, remotePeerId, "Link lost"))
             }
@@ -453,6 +507,45 @@ class CampusMeshRepositoryEdgeCaseTest {
         val transfer = fileTransferDao.observeAll().first().first()
         assertThat(transfer.status).isEqualTo(TransferStatus.FAILED.wireValue)
         assertThat(transfer.receivedChunks).isEqualTo(1)
+    }
+
+    @Test
+    fun `sendFileToPeer stops before sending chunks when recipient declines`(): Unit = runBlocking {
+        meshStateFlow.value = MeshSessionState.Running(localPeerFlow.value!!, setOf(remotePeerId))
+        val sentPayloads = mutableListOf<AppPayload>()
+        coEvery { sessionController.sendDirect(remotePeerId, any()) } coAnswers {
+            val payload = secondArg<AppPayload>()
+            sentPayloads.add(payload)
+            val msgId = ByteArrayKey(PacketIdGenerator().generateId())
+            meshEventsFlow.emit(MeshEvent.EndToEndAckReceived(msgId, remotePeerId))
+            if (payload is AppPayload.FileOffer) {
+                meshEventsFlow.emit(
+                    deliveredPayload(
+                        AppPayload.FileTransferDecision(
+                            transferId = payload.transferId,
+                            accepted = false,
+                            completed = false
+                        )
+                    )
+                )
+            }
+            msgId
+        }
+
+        val result = repository.sendFileToPeer(
+            peerId = remotePeerId.value,
+            peerName = "lohit",
+            fileName = "notes.txt",
+            mimeType = "text/plain",
+            bytes = "study notes".toByteArray()
+        )
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()?.message).contains("declined")
+        assertThat(sentPayloads).hasSize(1)
+        assertThat(sentPayloads.single()).isInstanceOf(AppPayload.FileOffer::class.java)
+        assertThat(fileTransferDao.observeAll().first().single().status)
+            .isEqualTo(TransferStatus.DECLINED.wireValue)
     }
 
     @Test

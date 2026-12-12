@@ -3,11 +3,34 @@
 A decentralized, offline **Bluetooth Low Energy (BLE) multi-hop mesh communication application** for **JSSATE Bengaluru**, built in Kotlin with **Jetpack Compose (Material 3)**, **Hilt**, **Room SQLite**, and a clean **12-module Android architecture**.
 
 - **Architecture & Diagrams:** [ARCHITECTURE.md](ARCHITECTURE.md)
-- **Implementation Design (HLD, LLD, flows & database):** [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md)
+- **Detailed implementation walkthrough (screens → ViewModels → repository → Room/BLE):** [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md)
+- **HLD, LLD, Mermaid flows, module dependencies & ER diagram:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Phone Demo & User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
 - **Feature Guide with Screenshots (PDF):** [docs/JSS_BitChat_Feature_Guide.pdf](docs/JSS_BitChat_Feature_Guide.pdf)
 - **Team Workflow & Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Networking Engine Specs:** [docs/networking/engine-guide/README.md](docs/networking/engine-guide/README.md)
+- **Download APK:** [GitHub Releases](https://github.com/ShreyaRHipparagi/jss-bitchat/releases)
+
+GitHub renders the Mermaid diagrams directly in the Markdown files. Start with `ARCHITECTURE.md` for the system and database diagrams, then read `docs/IMPLEMENTATION_DESIGN.md` for the detailed per-feature function paths, state changes, data persistence, transport steps, and failure cases. The in-app **Hub → Design** tab links to both documents; opening them from the phone requires Internet access.
+
+<details>
+<summary>View Android feature screenshots</summary>
+
+| Chats | Broadcasts |
+|---|---|
+| ![Chats screen](docs/assets/feature-guide/01-chats.png) | ![Broadcasts screen](docs/assets/feature-guide/02-broadcasts.png) |
+
+| Study notes | File sharing |
+|---|---|
+| ![Study notes screen](docs/assets/feature-guide/03-notes.png) | ![Files screen](docs/assets/feature-guide/04-files.png) |
+
+| Bluetooth mesh | Call range handling |
+|---|---|
+| ![Mesh screen](docs/assets/feature-guide/05-mesh.png) | ![Call unavailable screen](docs/assets/feature-guide/06-call-unavailable.png) |
+
+The [PDF feature guide](docs/JSS_BitChat_Feature_Guide.pdf) explains the screens and user flows in more detail.
+
+</details>
 
 ---
 
@@ -99,15 +122,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
 ```
 
-### Verified Test Summary
-- `:core:protocol`: 4 suites, 33 tests, 0 failures
-- `:core:mesh`: 9 suites, 40 tests, 0 failures
-- `:core:bluetooth`: 9 suites, 46 tests, 0 failures
-- `:core:database`: 2 suites, 6 tests, 0 failures
-- `:core:domain`: 3 suites, 12 tests, 0 failures
-- `:app`: 1 suite, 3 tests, 0 failures
-- **Total:** **28 unique suites, 140 unit tests passing (0 failures, 0 errors)**
-
-Android runs the Android-library and app unit tests in both debug and release variants; the total above counts each suite once.
+Run `./gradlew test` to execute the current JVM and Android module unit-test tasks. See the latest GitHub commit/release notes for the verified result associated with a particular APK; test counts can change as the implementation changes.
 
 See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the complete production readiness audit, architecture diagrams, team contribution matrix, and two-phone demo guide.

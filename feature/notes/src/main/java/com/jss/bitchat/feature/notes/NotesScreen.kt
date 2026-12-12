@@ -92,6 +92,22 @@ fun NotesScreen(
                 )
             }
 
+            if (!state.isMeshRunning) {
+                item {
+                    SectionCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    ) {
+                        Text(
+                            text = "Mesh is off. Notes you create remain available on this phone; start Mesh before sharing them with nearby peers.",
+                            modifier = Modifier.padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(NOTE_CATEGORIES) { category ->

@@ -12,6 +12,8 @@ This document describes the current Android implementation. The source code is a
 - [Protocol and transport limits](#protocol-and-transport-limits)
 - [Permissions and lifecycle](#permissions-and-lifecycle)
 - [Security boundaries and known limits](#security-boundaries-and-known-limits)
+- [In-depth implementation walkthrough](#in-depth-implementation-walkthrough-btech-semester-5-level)
+- [Clickable code-flow index](#clickable-code-flow-index)
 - [Source map](#source-map)
 
 ## Scope and high-level design
@@ -121,8 +123,8 @@ The local broadcast is not tracked with recipient-by-recipient end-to-end delive
 ### Notes and files
 
 - **Notes:** `NotesScreen` → `NotesViewModel` → `CampusMeshRepository.publishSharedNote()`. The repository stores the note locally and sends a `SharedNoteBroadcast`. Incoming note payloads are saved on the receiving phone for offline reading.
-- **Files:** Android's Storage Access Framework returns a granted `content://` URI to `FilesViewModel`. It reads the selected bytes, then `CampusMeshRepository.sendFileToPeer()` stores transfer state, sends a `FileOffer`, and sends Base64 chunks sequentially, waiting for a direct end-to-end ACK for the offer and each chunk. Incoming transfers require accept/decline handling; complete files are assembled under the app's private `filesDir/received/` directory and can be previewed/opened.
-- Selecting a file while Mesh is stopped records a `WAITING` transfer and shows an offline-queued notice. Current repository code does not automatically resume sending that outgoing transfer when Mesh later starts; start Mesh first and select/send the file again.
+- **Files:** Android's Storage Access Framework returns a granted `content://` URI to `FilesViewModel`. The picker is enabled only while Mesh is running and a live peer is selected; the repository rechecks both preconditions. It sends a `FileOffer` and waits for an explicit recipient accept/decline decision before sending Base64 chunks sequentially, waiting for a direct end-to-end ACK for the offer and each chunk. Incoming offers stay in `WAITING` until accepted. Complete files are assembled under the app's private `filesDir/received/` directory and can be previewed/opened.
+- Outgoing files are not queued while Mesh is stopped or while the target peer is offline. Start Mesh and wait for a live peer before opening the picker.
 
 ### Voice calls and screen-off alerts
 
@@ -138,7 +140,7 @@ After answer, the app prefers direct BLE L2CAP Credit Based Channel audio. If th
 | Send group message | `ChatScreen` → `ChatViewModel` → `CampusMeshRepository.sendMessage()` | `messages`, `conversations` | `GroupText` sent as broadcast; relay depends on active adjacent links |
 | Publish broadcast | `AnnouncementsScreen` → `AnnouncementsViewModel` → `publishAnnouncement()` | `announcements` | `AnnouncementBroadcast` sent as mesh broadcast; no per-recipient receipt |
 | Share a study note | `NotesScreen` → `NotesViewModel` → `publishSharedNote()` | `shared_notes` | `SharedNoteBroadcast` sent as mesh broadcast |
-| Send a file | `FilesScreen` → `FilesViewModel` → `sendFileToPeer()` | `file_transfers` plus received bytes in private files directory | Direct-addressed offer/chunks with per-packet ACK wait |
+| Send a file | `FilesScreen` → `FilesViewModel` → `sendFileToPeer()` | `file_transfers` plus received bytes in private files directory | Live peer required; receiver explicitly accepts offer; offer/chunks use direct-addressed packets with per-packet ACK wait |
 | Start/answer call | Mesh/Chat UI → ViewModel → `VoiceCallManager` | Active call state is in memory; call history is not a Room table | Call signals use mesh; audio uses direct L2CAP or GATT CONTROL fallback |
 
 ## Database design
@@ -273,6 +275,238 @@ See [docs/ble-protocol.md](ble-protocol.md) for service UUIDs, characteristics, 
 - BLE proximity is not a delivery guarantee. Relaying requires running BitChat peers and usable adjacent links; calls and files have additional live-link requirements.
 - The app is offline-first and has no Internet fallback, remote push service, or central account database.
 - Sample content may appear on a fresh installation. Names and cached peers in screenshots are example UI state, not a live directory.
+
+## In-depth implementation walkthrough (BTech semester-5 level)
+
+This section explains what each layer does, what values cross its boundary, and how a user action turns into persistent data and a Bluetooth packet. The links open the actual Kotlin source in GitHub when this document is viewed in the repository.
+
+### Android and library APIs used
+
+| API or library | Where BitChat uses it | What it contributes |
+|---|---|---|
+| Jetpack Compose + Material 3 | `app` and `feature/*` | Builds screens and dialogs from state; button handlers call ViewModel functions. |
+| Android Activity Result API | Mesh permissions and file picker | Requests runtime permissions; `OpenDocument` returns a temporary read grant for the selected `content://` URI. |
+| Android Bluetooth LE APIs | `core/bluetooth` | `BluetoothLeScanner`, `BluetoothLeAdvertiser`, `BluetoothGatt`, and `BluetoothGattServer` discover and connect adjacent devices. |
+| Android foreground service + notifications | `app` | Keeps an active mesh session visible to the user while BitChat is backgrounded, subject to OS and vendor limits. |
+| Android BLE L2CAP CoC sockets | `core/bluetooth`, `core/domain` | Direct duplex audio transport between two call endpoints when the devices support it. |
+| `AudioRecord` / `AudioTrack`, `AudioManager`, `RingtoneManager` | `BluetoothVoiceSession` | Captures microphone samples, encodes/decodes voice frames, routes playback, and rings incoming calls. |
+| Room + SQLite | `core/database` | Stores peer, conversation, message, broadcast, note, and transfer rows. DAO `Flow`s make saved changes observable. |
+| Preferences DataStore | `core/database` | Stores local peer identity and editable profile separately from relational content. |
+| Kotlin coroutines and `Flow` | all stateful layers | Makes repository operations suspendable and exposes continuously changing UI state. |
+| Hilt | `app`, `core/*`, `feature/*` | Creates and shares repository, controller, database, and ViewModel dependencies. |
+
+### The app shell and dependency injection
+
+1. Android creates [`BitChatApplication`](../app/src/main/java/com/jss/bitchat/BitChatApplication.kt); `@HiltAndroidApp` starts the Hilt component graph.
+2. [`MainActivity.onCreate()`](../app/src/main/java/com/jss/bitchat/MainActivity.kt) applies incoming-call window flags, reads any notification deep link, and calls `setContent { JSSBitChatTheme { ... } }`.
+3. [`JSSBitChatApp`](../app/src/main/java/com/jss/bitchat/MainActivity.kt) obtains `AppShellViewModel` with `hiltViewModel()`, collects its `uiState` and `activeCall`, and remembers the selected `BitChatTab`.
+4. The `Scaffold` top bar opens the Hub, notifications, and profile editor. Its `NavigationBar` switches among Chats, Broadcasts, Notes, Files, and Mesh.
+5. The selected feature screen obtains its own Hilt ViewModel. The feature screen observes state with `collectAsStateWithLifecycle()`. It does not call Room or `BluetoothGatt` directly.
+6. A user action invokes a ViewModel function. The ViewModel launches suspend work in `viewModelScope`, and the domain repository translates UI-level IDs and strings into database rows and `AppPayload` values.
+
+The root app owns navigation and call-window behavior. Feature modules own feature-specific state. Domain code coordinates features and runtime services. Core modules implement reusable storage, protocol, routing, and Bluetooth behavior. This boundary makes a screen easier to change without embedding radio or SQL work in composables.
+
+### Feature 1: Mesh startup and peer discovery
+
+**What the user sees:** Mesh controls, Bluetooth/permission status, profile, cached peers, live peers, and diagnostics.
+
+**Function path:**
+
+1. [`MeshScreen`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshScreen.kt) collects `MeshViewModel.uiState`. The Start/Stop button calls `MeshViewModel.startMesh()` or `stopMesh()`.
+2. [`MeshViewModel.startMesh()`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshViewModel.kt) checks `missingPermissions()` and requests any runtime permissions before launching the session. Bluetooth-off and Android 8–11 location-service cases are represented as state for UI actions.
+3. [`MeshSessionController.start()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt) serializes startup with a `Mutex`, evaluates `BleCapabilities`, loads the local `PeerId`, creates `BleMeshEngine`, and updates `MeshSessionState`.
+4. [`MeshServiceLauncher`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshServiceLauncher.kt) bridges the domain module to the Android app service without making the domain depend on `:app`. [`MeshForegroundService`](../app/src/main/java/com/jss/bitchat/service/MeshForegroundService.kt) owns the foreground notification and service lifecycle.
+5. [`BleMeshEngine`](../core/bluetooth/src/main/java/com/jss/bitchat/core/bluetooth/BleMeshEngine.kt) starts BLE scanning/advertising and owns the connection manager. [`BleConnectionManager`](../core/bluetooth/src/main/java/com/jss/bitchat/core/bluetooth/BleConnectionManager.kt) discovers the service, negotiates MTU, enables notifications, and runs the [`BleHandshake`](../core/bluetooth/src/main/java/com/jss/bitchat/core/bluetooth/BleHandshake.kt).
+6. `LinkEvent.Connected` means the app-level link is ready; the repository upserts peer state through [`PeerDao`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/PeerDao.kt). When Mesh stops, the repository marks peers offline. Cached peer rows remain visible but do not mean a connection is available.
+
+**State transitions:** `Stopped → Starting → Running`; permission, Bluetooth, Location Services, hardware, or GATT failures are represented by explicit non-running states. The UI should not call a cached peer live until a ready link exists.
+
+### Feature 2: Chats, groups, local persistence, and delivery states
+
+**Direct chat steps:**
+
+1. [`ChatScreen`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatScreen.kt) handles conversation selection, filters, composer input, and send-button clicks.
+2. [`ChatViewModel`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatViewModel.kt) combines repository conversations/messages with the selected thread, search query, and filter into `ChatUiState`. Its `sendMessage()` trims/dispatches the current composer text; `selectConversation()` changes which DAO Flow is observed.
+3. [`CampusMeshRepository.sendMessage()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) rejects blank text, loads the conversation/profile/local peer ID, and creates a client message ID. It chooses `DirectText` when `conversation.peerId` is set, or `GroupText` when `conversation.isGroup` is true.
+4. [`AppPayloadCodec.encode()`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayloadCodec.kt) serializes the typed payload and checks the 4020-byte logical-payload maximum. Oversize text returns an error before the send.
+5. The repository calls [`MeshSessionController.sendDirect()` or `sendBroadcast()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt). It writes the local `MessageEntity` and updates the conversation preview so the local thread is immediately visible.
+6. Mesh events update status. A local queue or relay does not prove destination receipt. A destination `EndToEndAckReceived` is what allows the sender's delivery state to become `DELIVERED`; a failed delivery event can mark it `FAILED` without downgrading an already delivered row.
+
+**Group chat:** [`createGroupConversation()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) creates a local conversation with `isGroup=true` and no single `peerId`. `sendMessage()` then encodes `GroupText` with `roomId` and `roomName` and sends it as a mesh broadcast. The group channel is a local app grouping identifier; it is not a server-managed membership list.
+
+**Incoming messages:** `CampusMeshRepository` collects `MeshSessionController.meshEvents`, decodes the packet payload, finds or creates the local conversation, upserts the message, updates unread counts, and emits an in-app/system alert. The active conversation ID lets the repository avoid an unread popup for a thread the user is already viewing.
+
+**Offline behavior:** If the mesh engine is stopped, `sendDirect()` has no engine and returns `null`; the message is stored as `QUEUED` with an explanatory relay note. There is no durable outbound replay worker for queued chat messages today. Before a live demo, start Mesh and confirm a peer is ready before claiming a queued message will transmit later.
+
+### Feature 3: Broadcasts
+
+**Two UI entry points:** The campaign icon in the [`GradientHeroBanner`](../feature/announcements/src/main/java/com/jss/bitchat/feature/announcements/AnnouncementsScreen.kt) and the bottom-right `FloatingActionButton` both call `AnnouncementsViewModel.openCreateDialog()`. They intentionally share one callback and one composer.
+
+**Publishing path:**
+
+1. The composer stores draft values in Compose state. The Publish button is enabled only when title and body are nonblank.
+2. [`AnnouncementsViewModel.publish()`](../feature/announcements/src/main/java/com/jss/bitchat/feature/announcements/AnnouncementsViewModel.kt) launches `repository.publishAnnouncement(tag, title, body, featured)`.
+3. [`publishAnnouncement()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) trims and validates title/body; reads profile and peer ID; generates an announcement ID; constructs `AppPayload.AnnouncementBroadcast`; and encodes once to enforce packet size.
+4. It upserts an [`AnnouncementEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/AnnouncementEntity.kt) through [`AnnouncementDao`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/AnnouncementDao.kt), then calls `MeshSessionController.sendBroadcast()`.
+5. A remote phone decodes the typed payload and upserts the announcement into its own Room feed. UI filtering by category is local and does not change the packet.
+
+**Mesh-off behavior:** The screen shows a warning when Mesh is off. The local announcement is still saved on this phone, but `sendBroadcast()` cannot transmit without an active engine. There is no per-recipient broadcast receipt. Start Mesh before a demo and do not treat local feed presence as confirmation that peers received the notice.
+
+### Feature 4: Study notes
+
+**Read path:** [`NotesScreen`](../feature/notes/src/main/java/com/jss/bitchat/feature/notes/NotesScreen.kt) collects the note list, category, and selected note. Tapping a card calls `NotesViewModel.openNote(note)`; the detail dialog can copy the title and note body to the Android clipboard.
+
+**Create/share path:**
+
+1. Header add action calls [`NotesViewModel.openCreateDialog()`](../feature/notes/src/main/java/com/jss/bitchat/feature/notes/NotesViewModel.kt).
+2. The form captures category, title, description, and content; `publishNote()` launches repository work.
+3. [`CampusMeshRepository.publishSharedNote()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) validates title/body, derives a short description if needed, calculates UTF-8 byte size, generates an ID, and creates `AppPayload.SharedNoteBroadcast`.
+4. The repository upserts [`SharedNoteEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/SharedNoteEntity.kt) through [`SharedNoteDao`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/SharedNoteDao.kt), then attempts a mesh broadcast. Incoming notes use the same DAO, so they remain readable offline on the receiving phone.
+
+**Mesh-off behavior:** A note remains useful locally because it is intentionally cached. When Mesh is off, the UI warns that peers will not receive the note; the current implementation does not keep a separate outbound note queue.
+
+### Feature 5: Files and consent handshake
+
+**UI gating:** [`FilesScreen`](../feature/files/src/main/java/com/jss/bitchat/feature/files/FilesScreen.kt) exposes Android `OpenDocument` only when a peer is selected, Mesh is running, and that peer is live. The UI explains the 64 KiB cap and that offline sends are not queued. [`FilesViewModel.sendPickedFile()`](../feature/files/src/main/java/com/jss/bitchat/feature/files/FilesViewModel.kt) rechecks Mesh and live-peer state before reading the URI, then reads at most `MAX_INLINE_BLE_FILE_BYTES + 1` bytes so oversized files can be rejected without loading an arbitrary file size.
+
+**Offer/accept/chunk sequence:**
+
+```mermaid
+sequenceDiagram
+    actor Sender
+    participant SenderRepo as Sender CampusMeshRepository
+    participant SenderDB as Sender file_transfers row
+    participant ReceiverRepo as Receiver CampusMeshRepository
+    participant ReceiverUI as FilesScreen
+    participant ReceiverDB as Receiver Room + filesDir
+
+    Sender->>SenderRepo: sendFileToPeer(livePeer, bytes)
+    SenderRepo->>SenderDB: Create WAITING outgoing transfer
+    SenderRepo->>ReceiverRepo: FileOffer (mesh direct packet)
+    ReceiverRepo->>ReceiverDB: Save incoming WAITING offer
+    ReceiverRepo->>ReceiverUI: StateFlow shows Accept / Decline
+    ReceiverUI->>ReceiverRepo: acceptTransfer(id)
+    ReceiverRepo->>ReceiverDB: Set TRANSFERRING
+    ReceiverRepo->>SenderRepo: FileTransferDecision(accepted=true)
+    SenderRepo->>SenderRepo: Complete pending decision Deferred
+    loop Each 1536-byte source slice
+        SenderRepo->>ReceiverRepo: Base64 FileChunk
+        ReceiverRepo->>ReceiverDB: Buffer chunk and update progress
+        ReceiverRepo->>SenderRepo: Network end-to-end ACK
+    end
+    ReceiverRepo->>ReceiverDB: Assemble file under filesDir/received
+    ReceiverRepo->>SenderRepo: FileTransferDecision(completed=true)
+```
+
+**Implementation details:**
+
+1. [`sendFileToPeer()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) rejects a stopped mesh, non-live target, and source larger than 64 KiB. It creates a `WAITING` outgoing row and registers a `CompletableDeferred<Boolean>` keyed by transfer ID before sending the offer. Registering first prevents a fast Accept response from racing ahead of waiter setup.
+2. [`sendDirectAndAwaitAck()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) tracks the mesh message ID and waits up to 12 seconds for a destination network ACK. The FileOffer delivery ACK means the offer packet arrived; it is not the user's consent.
+3. Receiver handling of `AppPayload.FileOffer` upserts an incoming row with `WAITING`. The Files UI displays Accept/Decline. `acceptTransfer()` changes that row to `TRANSFERRING`, sends `FileTransferDecision(accepted=true)`, and attempts assembly in case chunks arrived early. `declineTransfer()` marks `DECLINED`, drops buffered chunks, and sends the negative decision.
+4. On sender receipt of `FileTransferDecision`, the repository completes the pending deferred. Only `accepted=true` starts chunk sending. Decline marks the outgoing row `DECLINED`; no response within 60 seconds marks it `FAILED` and no chunks are sent.
+5. The sender Base64 encodes each 1536-byte slice and waits for a direct end-to-end packet ACK before sending the next one. A packet failure stops the loop and marks the transfer `FAILED`.
+6. The receiver validates chunk index/count and Base64, buffers by transfer ID and chunk index, and can assemble out-of-order chunks. Once all chunks exist after consent, it sanitizes the filename, writes the bytes to private `filesDir/received/`, updates the row to `COMPLETED`, and notifies the sender.
+
+The transfer's binary data is not stored in Room. Received bytes live in the app-private directory; the row stores a path and metadata. If the app process dies mid-transfer, the in-memory chunk map is lost; a resumable transfer protocol is not implemented.
+
+### Feature 6: Voice calls
+
+**Outgoing path:** The phone icon in Mesh or Chat requests microphone permission if needed. The feature ViewModel calls [`VoiceCallManager.startCall()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt). It checks active call state and peer reachability, creates a call ID/session, opens an L2CAP audio server to get a PSM when supported, and sends `CallSignal(INVITE)` through `MeshSessionController.sendDirect()`.
+
+**Incoming path:** `VoiceCallManager` observes mesh events. An `INVITE` creates `ActiveCallSession(INCOMING_RINGING)`, tells [`MeshAlertNotifier`](../app/src/main/java/com/jss/bitchat/service/MeshAlertNotifier.kt) to post a high-priority `CATEGORY_CALL` notification, starts the system ringtone using `RingtoneManager`, and schedules ring timeout. Notification tap opens `MainActivity` with incoming-call extras.
+
+**Answer/decline/end:** The call dialog in [`MainActivity`](../app/src/main/java/com/jss/bitchat/MainActivity.kt) invokes `answerCall`, `declineCall`, `hangUp`, `toggleMute`, or `toggleSpeaker` on `AppShellViewModel`, which forwards the operation to `VoiceCallManager`. Answer sends ACCEPT, creates/starts a [`BluetoothVoiceSession`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt), and attempts an L2CAP connection to the peer's PSM. Decline/HANGUP notify the peer and release the local audio session.
+
+**Audio path:** [`BluetoothVoiceSession`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) captures microphone samples and plays received PCM. Audio is compressed using [`AdpcmVoiceCodec`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AdpcmVoiceCodec.kt). Direct L2CAP sends framed binary voice packets to the other phone. If L2CAP is unavailable, compact `CallAudioFrame` payloads are sent over the GATT mesh CONTROL channel. Mesh relaying can help GATT fallback frames; it cannot extend the direct L2CAP socket.
+
+**Lock screen:** `MeshAlertNotifier.showIncomingCall()` requests a full-screen intent when Android grants access. `MainActivity.applyIncomingCallWindow()` and an active-call `LaunchedEffect` set `setShowWhenLocked` / `setTurnScreenOn`. Android 14+ may withhold full-screen intent access; the normal incoming-call notification is the fallback. Behavior still depends on notification permission, call-channel settings, OEM battery rules, ringtone volume, and handset BLE support.
+
+### In-app architecture overview versus GitHub diagrams
+
+The **JSS BitChat Hub → Design** tab is a Compose explainer for a short live presentation; it does not execute Mermaid. The full Mermaid HLD, sequence, user-flow, and ER diagrams live in this Markdown document and [ARCHITECTURE.md](../ARCHITECTURE.md), where GitHub renders them. The Hub will link to the source docs so reviewers can open the detailed implementation from the phone.
+
+## Clickable code-flow index
+
+Each entry expands to the current source files and APIs for that flow. The call chain is shown from the screen action down through the domain and transport layers; read the links in order.
+
+<details>
+<summary>App shell and dependency layers</summary>
+
+1. App entry point and tabs: [`BitChatApplication.kt`](../app/src/main/java/com/jss/bitchat/BitChatApplication.kt) → [`MainActivity.kt`](../app/src/main/java/com/jss/bitchat/MainActivity.kt) (`JSSBitChatApp`, `BitChatTab`).
+2. App-level profile, mesh, alert, and call state: [`AppShellViewModel.kt`](../app/src/main/java/com/jss/bitchat/AppShellViewModel.kt).
+3. Feature-specific state: each `feature/*` ViewModel linked below; screens collect its `StateFlow`.
+4. Use-case and data orchestration: [`CampusMeshRepository.kt`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) and [`MeshSessionController.kt`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt).
+5. Storage: Room entities and DAOs in [`core/database`](../core/database/src/main/java/com/jss/bitchat/core/database/); install identity and editable profile use [`DataStoreLocalIdentityStore.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/DataStoreLocalIdentityStore.kt) and [`UserProfileStore.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/UserProfileStore.kt).
+6. Transport and protocol: [`BleMeshEngine.kt`](../core/bluetooth/src/main/java/com/jss/bitchat/core/bluetooth/BleMeshEngine.kt), [`MeshRouter.kt`](../core/mesh/src/main/java/com/jss/bitchat/core/mesh/MeshRouter.kt), [`MeshPacket.kt`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/MeshPacket.kt), [`PacketCodec.kt`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/PacketCodec.kt), and [`AppPayload.kt`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt).
+
+</details>
+
+<details>
+<summary>Chats — direct messages and group channels</summary>
+
+**UI → state → domain → database/network**
+
+[`ChatScreen.kt`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatScreen.kt) (`sendMessage`, conversation selection) → [`ChatViewModel.kt`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatViewModel.kt) (`sendMessage`, `createGroup`) → [`CampusMeshRepository.sendMessage()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) → [`MessageDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/MessageDao.kt) / [`ConversationDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/ConversationDao.kt) and [`AppPayload.DirectText` / `GroupText`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) → [`MeshSessionController.sendDirect()` / `sendBroadcast()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt) → [`MeshRouter.kt`](../core/mesh/src/main/java/com/jss/bitchat/core/mesh/MeshRouter.kt).
+
+Direct messages are addressed to a peer and update delivery state as network events arrive. Group messages are broadcast packets. Neither path implements application-layer encryption today.
+
+</details>
+
+<details>
+<summary>Broadcasts — top banner and bottom floating action</summary>
+
+**UI → state → domain → Room + mesh broadcast**
+
+[`AnnouncementsScreen.kt`](../feature/announcements/src/main/java/com/jss/bitchat/feature/announcements/AnnouncementsScreen.kt) (top and floating actions both call `openCreateDialog`) → [`AnnouncementsViewModel.kt`](../feature/announcements/src/main/java/com/jss/bitchat/feature/announcements/AnnouncementsViewModel.kt) (`publish`) → [`CampusMeshRepository.publishAnnouncement()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) → [`AnnouncementDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/AnnouncementDao.kt) / [`AnnouncementEntity.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/AnnouncementEntity.kt) + [`AppPayload.AnnouncementBroadcast`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) → [`MeshSessionController.sendBroadcast()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt).
+
+The authoring form requires a headline and body. A successful local save is not an end-to-end receipt from any recipient.
+
+</details>
+
+<details>
+<summary>Notes — local cache and mesh share</summary>
+
+[`NotesScreen.kt`](../feature/notes/src/main/java/com/jss/bitchat/feature/notes/NotesScreen.kt) (create/read/copy) → [`NotesViewModel.kt`](../feature/notes/src/main/java/com/jss/bitchat/feature/notes/NotesViewModel.kt) (`publishNote`, `openNote`) → [`CampusMeshRepository.publishSharedNote()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) → [`SharedNoteDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/SharedNoteDao.kt) / [`SharedNoteEntity.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/SharedNoteEntity.kt) + [`AppPayload.SharedNoteBroadcast`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) → [`MeshSessionController.sendBroadcast()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt).
+
+Notes are saved on the authoring device and on receiving devices for offline reading. Sharing requires an active mesh route.
+
+</details>
+
+<details>
+<summary>Files — picker, offer, chunks, reassembly</summary>
+
+[`FilesScreen.kt`](../feature/files/src/main/java/com/jss/bitchat/feature/files/FilesScreen.kt) (Android `OpenDocument`, peer choice, receive actions) → [`FilesViewModel.kt`](../feature/files/src/main/java/com/jss/bitchat/feature/files/FilesViewModel.kt) (`sendPickedFile`, `acceptTransfer`, `declineTransfer`) → [`CampusMeshRepository.sendFileToPeer()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) → [`FileTransferDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/FileTransferDao.kt) + [`AppPayload.FileOffer` / `FileChunk` / `FileTransferDecision`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) → [`AppPayloadCodec.kt`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayloadCodec.kt) → mesh direct send and per-packet ACK handling → private received-file assembly in `CampusMeshRepository`.
+
+The sender waits for ACKs while Mesh is running. Selecting a file with Mesh stopped only creates a `WAITING` record; it does not retain bytes for automatic later resumption.
+
+</details>
+
+<details>
+<summary>Mesh — permissions, foreground service, BLE and peer state</summary>
+
+[`MeshScreen.kt`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshScreen.kt) → [`MeshViewModel.kt`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshViewModel.kt) (`startMesh`, `stopMesh`) → [`MeshSessionController.kt`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt) (preconditions/session state) → [`MeshForegroundService.kt`](../app/src/main/java/com/jss/bitchat/service/MeshForegroundService.kt) → [`BleMeshEngine.kt`](../core/bluetooth/src/main/java/com/jss/bitchat/core/bluetooth/BleMeshEngine.kt) / GATT connection manager and framing → router link events → repository → [`PeerDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/PeerDao.kt) → peer list `StateFlow`.
+
+The link becomes READY only after the app-level BLE handshake succeeds; a remembered peer is not necessarily connected.
+
+</details>
+
+<details>
+<summary>Voice calls — call signal, ringtone, lock screen and audio</summary>
+
+[`MeshScreen.kt`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshScreen.kt) or [`ChatScreen.kt`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatScreen.kt) (call action) → feature ViewModel `startCall()` → [`VoiceCallManager.kt`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt) → [`AppPayload.CallSignal`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) sent through `MeshSessionController`.
+
+For incoming calls, `VoiceCallManager` updates active-call state, starts [`BluetoothVoiceSession.startRingingTone()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt), and invokes [`MeshAlertNotifier.showIncomingCall()`](../app/src/main/java/com/jss/bitchat/service/MeshAlertNotifier.kt). `MainActivity` handles Answer/Decline and screen-on/lock-screen flags. After Answer, [`BluetoothVoiceSession.kt`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) manages microphone/playback and direct L2CAP or GATT audio.
+
+</details>
+
+<details>
+<summary>Database — entities, queries and persistence configuration</summary>
+
+[`BitChatDatabase.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/BitChatDatabase.kt) declares six Room entities. [`DatabaseModule.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/di/DatabaseModule.kt) creates `jss_bitchat.db`, configures the current destructive fallback migration behavior, and provides DAOs. Entity links: [`PeerEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/PeerEntity.kt), [`ConversationEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/ConversationEntity.kt), [`MessageEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/MessageEntity.kt), [`AnnouncementEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/AnnouncementEntity.kt), [`SharedNoteEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/SharedNoteEntity.kt), [`FileTransferEntity`](../core/database/src/main/java/com/jss/bitchat/core/database/entity/FileTransferEntity.kt).
+
+These entities store logical ID references and currently declare no Room foreign keys. The random peer ID and user-editable profile use separate Preferences DataStore instances.
+
+</details>
 
 ## Source map
 

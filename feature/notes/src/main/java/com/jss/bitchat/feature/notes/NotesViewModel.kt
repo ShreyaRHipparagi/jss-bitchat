@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jss.bitchat.core.domain.model.CampusSharedNote
 import com.jss.bitchat.core.domain.repository.CampusMeshRepository
+import com.jss.bitchat.core.domain.service.MeshSessionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,7 +18,8 @@ data class NotesUiState(
     val notes: List<CampusSharedNote> = emptyList(),
     val selectedCategory: String = "All",
     val activeNote: CampusSharedNote? = null,
-    val showCreateDialog: Boolean = false
+    val showCreateDialog: Boolean = false,
+    val isMeshRunning: Boolean = false
 )
 
 @HiltViewModel
@@ -33,14 +35,16 @@ class NotesViewModel @Inject constructor(
         repository.sharedNotes,
         selectedCategory,
         activeNote,
-        showCreateDialog
-    ) { all, category, detail, dialog ->
+        showCreateDialog,
+        repository.meshState
+    ) { all, category, detail, dialog, meshState ->
         val filtered = if (category == "All") all else all.filter { it.category.equals(category, ignoreCase = true) }
         NotesUiState(
             notes = filtered,
             selectedCategory = category,
             activeNote = detail,
-            showCreateDialog = dialog
+            showCreateDialog = dialog,
+            isMeshRunning = meshState is MeshSessionState.Running
         )
     }.stateIn(
         scope = viewModelScope,

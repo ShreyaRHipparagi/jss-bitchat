@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jss.bitchat.core.domain.model.CampusAnnouncement
 import com.jss.bitchat.core.domain.repository.CampusMeshRepository
+import com.jss.bitchat.core.domain.service.MeshSessionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,7 +17,8 @@ import javax.inject.Inject
 data class AnnouncementsUiState(
     val announcements: List<CampusAnnouncement> = emptyList(),
     val selectedTag: String = "All",
-    val showCreateDialog: Boolean = false
+    val showCreateDialog: Boolean = false,
+    val isMeshRunning: Boolean = false
 )
 
 @HiltViewModel
@@ -30,13 +32,15 @@ class AnnouncementsViewModel @Inject constructor(
     val uiState: StateFlow<AnnouncementsUiState> = combine(
         repository.announcements,
         selectedTag,
-        showCreateDialog
-    ) { all, tag, dialog ->
+        showCreateDialog,
+        repository.meshState
+    ) { all, tag, dialog, meshState ->
         val filtered = if (tag == "All") all else all.filter { it.tag.equals(tag, ignoreCase = true) }
         AnnouncementsUiState(
             announcements = filtered,
             selectedTag = tag,
-            showCreateDialog = dialog
+            showCreateDialog = dialog,
+            isMeshRunning = meshState is MeshSessionState.Running
         )
     }.stateIn(
         scope = viewModelScope,

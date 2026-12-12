@@ -87,6 +87,22 @@ fun AnnouncementsScreen(
                 )
             }
 
+            if (!state.isMeshRunning) {
+                item {
+                    SectionCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    ) {
+                        Text(
+                            text = "Mesh is off. Broadcasts you create now are saved only on this phone. Start Mesh before publishing to nearby peers.",
+                            modifier = Modifier.padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ANNOUNCEMENT_TAGS) { tag ->

@@ -162,10 +162,20 @@ fun FilesScreen(
                         }
                     }
 
+                    if (!state.isMeshRunning) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Start Mesh before choosing a file. Offline file sends are not queued.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = { pickerLauncher.launch(arrayOf("*/*")) },
-                        enabled = state.selectedPeerId != null
+                        enabled = state.selectedPeerId != null && state.isMeshRunning &&
+                            state.peers.any { it.peerId == state.selectedPeerId && it.isOnline }
                     ) {
                         Icon(Icons.Outlined.AttachFile, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))

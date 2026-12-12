@@ -65,6 +65,7 @@ flowchart LR
 ### Step 6 — Peer-to-Peer File Sharing (`Files` Tab)
 - Select a **`(Live)`** connected peer chip.
 - Tap **Pick & Send File** and choose any small file (**up to 64 KiB** for BLE GATT chunk streaming).
+- The receiving phone shows an offer with **Accept** and **Decline**. Chunks start only after the recipient accepts.
 - Watch chunk progress (`x/y chunks`, `0–100%`) complete. Received files are saved inside the app under `filesDir/received/`.
 - Start Mesh before selecting a file. An offline selection is marked `WAITING`; the current implementation does not automatically resume that outgoing transfer when Mesh later starts.
 

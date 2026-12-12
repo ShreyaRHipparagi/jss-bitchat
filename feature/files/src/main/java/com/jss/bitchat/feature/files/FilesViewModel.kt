@@ -73,9 +73,14 @@ class FilesViewModel @Inject constructor(
 
     fun sendPickedFile(uri: Uri) {
         val currentState = uiState.value
+        if (!currentState.isMeshRunning) {
+            statusNotice.value = "Start the Bluetooth mesh before selecting a file. Offline file transfers are not queued for later delivery."
+            return
+        }
         val targetPeer = currentState.peers.firstOrNull { it.peerId == currentState.selectedPeerId }
+            ?.takeIf { it.isOnline }
         if (targetPeer == null) {
-            statusNotice.value = "Select or discover a peer first before sending a file."
+            statusNotice.value = "Wait until a peer is marked Live before sending a file."
             return
         }
 
@@ -94,13 +99,7 @@ class FilesViewModel @Inject constructor(
                 bytes = bytes
             )
             statusNotice.value = result.fold(
-                onSuccess = {
-                    if (currentState.isMeshRunning) {
-                        "Sent $fileName (${bytes.size} bytes) to ${targetPeer.displayName}"
-                    } else {
-                        "Queued $fileName offline. Start BLE mesh to transmit."
-                    }
-                },
+                onSuccess = { "Sent $fileName (${bytes.size} bytes) to ${targetPeer.displayName}" },
                 onFailure = { it.message ?: "File transfer failed" }
             )
         }
