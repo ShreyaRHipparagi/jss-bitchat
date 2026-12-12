@@ -12,7 +12,7 @@ flowchart LR
     DEV -->|"Milestone PR"| MAIN
 ```
 
-- **`main`:** Always builds cleanly, passes all unit tests, and produces a verified APK.
+- **`main`:** Reviewed integration branch. A passing build does not by itself prove BLE behavior on physical phones; record device verification separately.
 - **`develop`:** Integration branch where team PRs are merged and tested together.
 - **`feature/<topic>`:** Individual feature branches created from `develop`.
 
@@ -24,6 +24,6 @@ flowchart LR
 2. **UI modules (`:feature:*`) must never import `android.bluetooth.*` or Room `@Dao`s directly** — always go through `:core:domain` (`CampusMeshRepository` / `MeshSessionController`).
 3. **Always run tests before opening a PR:**
    ```bash
-   ./gradlew test assembleDebug
+   ./gradlew test :app:assembleDebug -x :app:stripDebugDebugSymbols
    ```
-4. **Never commit secrets, `.apk` files, `local.properties`, or `build/` directories** (all are excluded via `.gitignore`).
+4. **Never commit secrets, `local.properties`, or generated `build/` directories.** Publish a demo APK as a versioned GitHub Release asset; label debug-signed builds clearly and do not present them as production-signed releases.

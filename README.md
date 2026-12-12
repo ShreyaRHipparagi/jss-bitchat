@@ -115,7 +115,7 @@ jss-bitchat/
 ./gradlew test
 
 # Build debug APK (app/build/outputs/apk/debug/app-debug.apk)
-./gradlew assembleDebug
+./gradlew :app:assembleDebug -x :app:stripDebugDebugSymbols
 
 # Install & launch on a connected Android phone
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -124,4 +124,4 @@ adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
 
 Run `./gradlew test` to execute the current JVM and Android module unit-test tasks. See the latest GitHub commit/release notes for the verified result associated with a particular APK; test counts can change as the implementation changes.
 
-See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the complete production readiness audit, architecture diagrams, team contribution matrix, and two-phone demo guide.
+The strip-task exclusion is needed on the current build host because its installed NDK package is incomplete; install the complete Android NDK configured by the project to use the normal `assembleDebug` task. See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the readiness audit and two-phone demo guide.
