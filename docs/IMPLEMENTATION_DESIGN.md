@@ -97,7 +97,7 @@ sequenceDiagram
     User->>Screen: Compose and send message
     Screen->>VM: sendMessage(conversationId, body)
     VM->>Repo: sendMessage(...)
-    Repo->>DB: Read conversation/profile; save local message
+    Repo->>DB: Read conversation/profile and save local message
     Repo->>Session: sendDirect(peer, AppPayload) or sendBroadcast(AppPayload)
     Session->>Router: Build packet (initial TTL 5)
     Router->>BLE: Send logical packet to ready adjacent link(s)
@@ -149,11 +149,11 @@ Room database name: `jss_bitchat.db`; Room schema version: `1`; schema export is
 
 ```mermaid
 erDiagram
-    PEERS ||--o{ CONVERSATIONS : peerId-logical-reference
-    CONVERSATIONS ||--o{ MESSAGES : conversationId-logical-reference
-    PEERS ||--o{ ANNOUNCEMENTS : authorPeerId-logical-reference
-    PEERS ||--o{ SHARED_NOTES : authorPeerId-logical-reference
-    PEERS ||--o{ FILE_TRANSFERS : peerId-logical-reference
+    PEERS ||--o{ CONVERSATIONS : "peer reference"
+    CONVERSATIONS ||--o{ MESSAGES : "conversation reference"
+    PEERS ||--o{ ANNOUNCEMENTS : "author reference"
+    PEERS ||--o{ SHARED_NOTES : "author reference"
+    PEERS ||--o{ FILE_TRANSFERS : "peer reference"
 
     PEERS {
         string peerId PK
@@ -172,7 +172,7 @@ erDiagram
         string title
         string subtitle
         boolean isGroup
-        string peerId nullable
+        string peerId
         int memberCount
         int unreadCount
         string lastMessagePreview
@@ -187,10 +187,10 @@ erDiagram
         string senderName
         boolean isFromMe
         string body
-        string attachmentName nullable
-        long attachmentSizeBytes nullable
+        string attachmentName
+        long attachmentSizeBytes
         string deliveryStatus
-        string relayNote nullable
+        string relayNote
         long sentAtEpochMs
     }
     ANNOUNCEMENTS {
@@ -224,7 +224,7 @@ erDiagram
         string fileName
         string mimeType
         long sizeBytes
-        string localPath nullable
+        string localPath
         string status
         int progressPercent
         int totalChunks
@@ -233,6 +233,8 @@ erDiagram
         long updatedAtEpochMs
     }
 ```
+
+Mermaid's ER attribute syntax here lists column names and key markers; it does not encode Kotlin nullability. `ConversationEntity.peerId`, `MessageEntity.attachmentName`, `MessageEntity.attachmentSizeBytes`, `MessageEntity.relayNote`, and `FileTransferEntity.localPath` are nullable in the actual entity classes. Follow the linked Room entities as the source of truth for defaults and nullability.
 
 | Table | Purpose | DAO behavior |
 |---|---|---|
@@ -334,7 +336,16 @@ The root app owns navigation and call-window behavior. Feature modules own featu
 
 **Group chat:** [`createGroupConversation()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) creates a local conversation with `isGroup=true` and no single `peerId`. `sendMessage()` then encodes `GroupText` with `roomId` and `roomName` and sends it as a mesh broadcast. The group channel is a local app grouping identifier; it is not a server-managed membership list.
 
-**Incoming messages:** `CampusMeshRepository` collects `MeshSessionController.meshEvents`, decodes the packet payload, finds or creates the local conversation, upserts the message, updates unread counts, and emits an in-app/system alert. The active conversation ID lets the repository avoid an unread popup for a thread the user is already viewing.
+**Receiving a message and updating delivery state:**
+
+1. On Phone A, `ChatScreen` calls `ChatViewModel.sendMessage(body)`. The ViewModel reads the selected conversation ID and launches `CampusMeshRepository.sendMessage()`.
+2. The repository trims text, rejects empty input or a missing conversation, reads the profile and local peer ID, assigns a `clientMessageId`, chooses `DirectText` or `GroupText`, and calls `AppPayloadCodec.encode()` to enforce the packet budget.
+3. Direct chat calls `MeshSessionController.sendDirect(destinationPeerId, payload)`; groups call `sendBroadcast(payload)`. The repository upserts the outgoing `MessageEntity` and `ConversationEntity` locally with `QUEUED` or `RELAYED` as applicable. `QUEUED` does not promise automatic replay after mesh startup.
+4. On Phone B, `CampusMeshRepository`'s event collector receives `MeshEvent.MessageDelivered` and `handleInboundPayload()` decodes the packet. `DirectText` creates/updates the sender's direct conversation, upserts an incoming delivered message, increments unread count unless that conversation is active, and records a popup/notification alert. `GroupText` performs the corresponding update keyed by the payload's `roomId`.
+5. The mesh/router ACK path sends a destination end-to-end ACK back through available peers. On Phone A, `MeshEvent.EndToEndAckReceived` updates the matching outgoing row to `DELIVERED`. `PacketRelayed` can move a queued row to `RELAYED`; `MessageDeliveryFailed` marks a non-delivered row `FAILED` and releases any file ACK waiter for that message ID.
+6. Room DAO `Flow`s emit the updated rows to `ChatViewModel.uiState`; `ChatScreen` redraws the conversation and status without polling. See [`CampusMeshRepository` event collector and inbound handler](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt), [`MeshEvent`](../core/mesh/src/main/java/com/jss/bitchat/core/mesh/MeshEvents.kt), and [`MessageDao`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/MessageDao.kt).
+
+An end-to-end ACK means the destination mesh node received the message packet. It does not mean that a human read it. There is no application-layer payload encryption or user authentication in this implementation.
 
 **Offline behavior:** If the mesh engine is stopped, `sendDirect()` has no engine and returns `null`; the message is stored as `QUEUED` with an explanatory relay note. There is no durable outbound replay worker for queued chat messages today. Before a live demo, start Mesh and confirm a peer is ready before claiming a queued message will transmit later.
 
@@ -411,19 +422,80 @@ The transfer's binary data is not stored in Room. Received bytes live in the app
 
 ### Feature 6: Voice calls
 
-**Outgoing path:** The phone icon in Mesh or Chat requests microphone permission if needed. The feature ViewModel calls [`VoiceCallManager.startCall()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt). It checks active call state and peer reachability, creates a call ID/session, opens an L2CAP audio server to get a PSM when supported, and sends `CallSignal(INVITE)` through `MeshSessionController.sendDirect()`.
+#### Outgoing call: from tapping the handset to remote ringing
 
-**Incoming path:** `VoiceCallManager` observes mesh events. An `INVITE` creates `ActiveCallSession(INCOMING_RINGING)`, tells [`MeshAlertNotifier`](../app/src/main/java/com/jss/bitchat/service/MeshAlertNotifier.kt) to post a high-priority `CATEGORY_CALL` notification, starts the system ringtone using `RingtoneManager`, and schedules ring timeout. Notification tap opens `MainActivity` with incoming-call extras.
+1. The call icon is rendered in [`MeshScreen.PeerCard`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshScreen.kt) or the direct conversation UI in [`ChatScreen`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatScreen.kt). A group conversation intentionally has no call target.
+2. The screen checks `peer.isOnline`. A cached peer takes the unavailable path below. For an online peer, Android `RECORD_AUDIO` permission is requested before the ViewModel call; the user can answer/decline later from the app call surface.
+3. [`MeshViewModel.startCall()`](../feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshViewModel.kt) or [`ChatViewModel.startCall()`](../feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatViewModel.kt) launches `voiceCallManager.startCall(peer)` in `viewModelScope`.
+4. [`VoiceCallManager.startCall()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt) prevents a second simultaneous call. It reads the local profile, creates a random call ID, asks [`MeshSessionController.openCallAudioServer()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt) for a Bluetooth L2CAP server/PSM, creates `ActiveCallSession(OUTGOING_RINGING)`, starts an outgoing ringtone, and sends `AppPayload.CallSignal(INVITE)` using `sendDirect(PeerId, payload)`.
+5. A `null` send result means the mesh engine is unavailable, so the manager ends the call with a “Mesh is not running” state. Otherwise a 30-second ring timeout is scheduled. The network `MessageDelivered` event at the destination is what lets its call manager process the invite; a sender-side local save is not remote ringing.
 
-**Answer/decline/end:** The call dialog in [`MainActivity`](../app/src/main/java/com/jss/bitchat/MainActivity.kt) invokes `answerCall`, `declineCall`, `hangUp`, `toggleMute`, or `toggleSpeaker` on `AppShellViewModel`, which forwards the operation to `VoiceCallManager`. Answer sends ACCEPT, creates/starts a [`BluetoothVoiceSession`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt), and attempts an L2CAP connection to the peer's PSM. Decline/HANGUP notify the peer and release the local audio session.
+#### Incoming call: packet to ringing screen
 
-**Audio path:** [`BluetoothVoiceSession`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) captures microphone samples and plays received PCM. Audio is compressed using [`AdpcmVoiceCodec`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AdpcmVoiceCodec.kt). Direct L2CAP sends framed binary voice packets to the other phone. If L2CAP is unavailable, compact `CallAudioFrame` payloads are sent over the GATT mesh CONTROL channel. Mesh relaying can help GATT fallback frames; it cannot extend the direct L2CAP socket.
+1. [`VoiceCallManager`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt) collects `MeshSessionController.meshEvents`. On `MeshEvent.MessageDelivered`, it decodes the packet with `AppPayloadCodec`; `CallSignal` dispatches to `handleSignal(source, signal)`.
+2. For `INVITE`, if another call is active the receiver sends `BUSY`. Otherwise it saves the caller's L2CAP PSM and publishes an in-memory `ActiveCallSession(INCOMING_RINGING)` to `activeCall: StateFlow`.
+3. It invokes [`MeshAlertNotifier.showIncomingCall()`](../app/src/main/java/com/jss/bitchat/service/MeshAlertNotifier.kt), starts [`BluetoothVoiceSession.startRingingTone(incoming=true)`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) using Android's ringtone service, and starts a 30-second timeout. The same StateFlow is observed by [`AppShellViewModel`](../app/src/main/java/com/jss/bitchat/AppShellViewModel.kt) and [`MainActivity`](../app/src/main/java/com/jss/bitchat/MainActivity.kt), which displays the full-screen call UI while the app is open.
+4. For a background or locked phone, `MeshAlertNotifier` posts a high-priority `CATEGORY_CALL` notification and attempts a full-screen intent. Tapping its intent returns to `MainActivity`; window flags request screen-on/show-when-locked while an incoming call is active. Android 14+ special access, notification permission/channel settings, and vendor battery policy can prevent full-screen display, in which case the regular notification remains the fallback.
 
-**Lock screen:** `MeshAlertNotifier.showIncomingCall()` requests a full-screen intent when Android grants access. `MainActivity.applyIncomingCallWindow()` and an active-call `LaunchedEffect` set `setShowWhenLocked` / `setTurnScreenOn`. Android 14+ may withhold full-screen intent access; the normal incoming-call notification is the fallback. Behavior still depends on notification permission, call-channel settings, OEM battery rules, ringtone volume, and handset BLE support.
+#### Answer, audio transport, and hangup
+
+1. The Answer button in `AppCallDialog` checks `RECORD_AUDIO`; if missing it requests permission and resumes answer after the result. The button calls `AppShellViewModel.answerCall()` → `VoiceCallManager.answerCall()`.
+2. The receiver sends `CallSignal(ACCEPT)`, changes the state to `CONNECTING_AUDIO`, creates `BluetoothVoiceSession`, and starts audio. It attempts `MeshSessionController.connectCallAudioClient(peerId, callerPsm)` when the caller supplied a usable PSM. The caller has already opened an L2CAP server and accepts the socket in its `l2capAcceptJob`.
+3. When the caller's manager decodes the matching `ACCEPT`, `handleSignal()` calls `currentCallAudioStart()`, starts its local audio session, and moves the UI to `ACTIVE`. The call state and displayed transport mode are in memory; there is no call-history Room table.
+4. [`BluetoothVoiceSession`](../core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) reads microphone PCM using `AudioRecord`, compresses frames with [`AdpcmVoiceCodec`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AdpcmVoiceCodec.kt), and plays received PCM with `AudioTrack`. `L2CAP_HD` uses a framed direct Bluetooth socket. If no L2CAP socket is attached, the session queues `CallAudioFrame` data through `MeshSessionController.sendControl()` and receives frames through the same mesh event stream. This GATT fallback may relay between mesh peers; L2CAP audio itself is a direct adjacent-device link and cannot multi-hop.
+5. Mute updates the session's capture behavior; speaker toggles `AudioManager` routing. Decline sends `DECLINE`; End sends `HANGUP`. `endCall()` stops ringtone/audio jobs, dismisses the incoming notification when appropriate, closes sockets, changes the StateFlow to `ENDED`, and clears the terminal UI after a short delay. A 30-second timeout sends `HANGUP` and shows “No answer.”
+
+```mermaid
+sequenceDiagram
+    actor Caller
+    participant UIA as MeshScreen or ChatScreen
+    participant VMA as Feature ViewModel
+    participant CMA as VoiceCallManager A
+    participant MeshA as MeshSessionController A
+    participant MeshB as MeshSessionController B
+    participant CMB as VoiceCallManager B
+    participant Notify as Android call notification
+    participant UIB as MainActivity call UI
+    participant AudioA as BluetoothVoiceSession A
+    participant AudioB as BluetoothVoiceSession B
+
+    Caller->>UIA: Tap call icon for live peer
+    UIA->>UIA: Check RECORD_AUDIO permission
+    UIA->>VMA: startCall(peer)
+    VMA->>CMA: launch startCall(peer)
+    CMA->>CMA: Create call ID and L2CAP server/PSM
+    CMA->>MeshA: sendDirect(CallSignal INVITE)
+    MeshA-->>MeshB: BLE mesh delivers invite packet
+    MeshB-->>CMB: MessageDelivered event
+    CMB->>CMB: Decode, create INCOMING_RINGING state
+    CMB->>Notify: Post call notification / full-screen intent
+    CMB->>AudioB: Start Android ringtone
+    CMB-->>UIB: activeCall StateFlow emits incoming session
+    UIB->>CMB: answerCall()
+    CMB->>MeshB: sendDirect(CallSignal ACCEPT)
+    CMB->>AudioB: Start microphone and playback
+    CMB->>MeshB: Connect L2CAP client to caller PSM
+    MeshB-->>MeshA: BLE mesh delivers ACCEPT packet
+    MeshA-->>CMA: MessageDelivered event
+    CMA->>AudioA: Start microphone and playback
+    AudioA->>AudioB: Send voice frames by L2CAP or GATT fallback
+    AudioB-->>AudioA: Return voice frames over the selected transport
+    Caller->>UIA: Tap End call
+    UIA->>CMA: hangUp()
+    CMA->>MeshA: sendDirect(CallSignal HANGUP)
+    CMA->>AudioA: Stop jobs and close socket
+    MeshA-->>MeshB: BLE mesh delivers HANGUP
+    MeshB-->>CMB: MessageDelivered event and endCall()
+    CMB->>AudioB: Stop jobs and close socket
+```
+
+#### No range and failure behavior
+
+If `CampusPeer.isOnline` is false, `VoiceCallManager.startCall()` does not send an INVITE. It creates an `ENDED` call with an offline/range explanation; `MainActivity.AppCallDialog` recognizes that state and displays **Peer unavailable** plus **Move closer and wait for this peer to reconnect** for eight seconds. This is the expected path for a cached peer, not proof that a remote handset rang. A peer can also drop after the screen's online check; in that case invite ACK timeout, BLE disconnect, permission denial, Android audio initialization, or L2CAP setup can interrupt setup. GATT audio is the fallback when no L2CAP socket is present, but needs a valid running mesh route. The UI's `ACTIVE` state indicates the call managers accepted the call; it is not an acoustic loopback test or proof that both microphones/speakers are physically working.
 
 ### In-app architecture overview versus GitHub diagrams
 
-The **JSS BitChat Hub → Design** tab is a Compose explainer for a short live presentation; it does not execute Mermaid. The full Mermaid HLD, sequence, user-flow, and ER diagrams live in this Markdown document and [ARCHITECTURE.md](../ARCHITECTURE.md), where GitHub renders them. The Hub will link to the source docs so reviewers can open the detailed implementation from the phone.
+The **JSS BitChat Hub → Design** tab is a Compose explainer for a short live presentation; it does not execute Mermaid. The full Mermaid HLD, sequence, user-flow, call, file-transfer, and ER diagrams live in this Markdown document and [ARCHITECTURE.md](../ARCHITECTURE.md), where GitHub renders them. The Hub links to the source docs so reviewers can open the detailed implementation from the phone.
 
 ## Clickable code-flow index
 
@@ -477,7 +549,7 @@ Notes are saved on the authoring device and on receiving devices for offline rea
 
 [`FilesScreen.kt`](../feature/files/src/main/java/com/jss/bitchat/feature/files/FilesScreen.kt) (Android `OpenDocument`, peer choice, receive actions) → [`FilesViewModel.kt`](../feature/files/src/main/java/com/jss/bitchat/feature/files/FilesViewModel.kt) (`sendPickedFile`, `acceptTransfer`, `declineTransfer`) → [`CampusMeshRepository.sendFileToPeer()`](../core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) → [`FileTransferDao.kt`](../core/database/src/main/java/com/jss/bitchat/core/database/dao/FileTransferDao.kt) + [`AppPayload.FileOffer` / `FileChunk` / `FileTransferDecision`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) → [`AppPayloadCodec.kt`](../core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayloadCodec.kt) → mesh direct send and per-packet ACK handling → private received-file assembly in `CampusMeshRepository`.
 
-The sender waits for ACKs while Mesh is running. Selecting a file with Mesh stopped only creates a `WAITING` record; it does not retain bytes for automatic later resumption.
+The sender waits for ACKs while Mesh is running. The picker and ViewModel reject a stopped mesh or offline peer before reading the URI; the repository repeats those checks. Offline file sends are not queued and file bytes are not retained for automatic later resumption.
 
 </details>
 

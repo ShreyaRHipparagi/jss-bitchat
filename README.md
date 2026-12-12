@@ -1,6 +1,22 @@
-# JSS BitChat — Offline Campus BLE Mesh App
+<div align="center">
 
-A decentralized, offline **Bluetooth Low Energy (BLE) multi-hop mesh communication application** for **JSSATE Bengaluru**, built in Kotlin with **Jetpack Compose (Material 3)**, **Hilt**, **Room SQLite**, and a clean **12-module Android architecture**.
+# 🟢 JSS BitChat
+
+### Offline campus communication over Bluetooth LE mesh
+
+**A native Android app for nearby campus chat, broadcasts, study notes, file sharing, and voice calls — built by the JSSATE Bengaluru ISE team.**
+
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Android](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
+[![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
+[![Transport](https://img.shields.io/badge/Transport-Bluetooth%20LE-0082FC?logo=bluetooth&logoColor=white)](docs/ble-protocol.md)
+[![Storage](https://img.shields.io/badge/Storage-Room%20%2B%20DataStore-6C5CE7)](docs/IMPLEMENTATION_DESIGN.md#database-design)
+
+[📱 Screenshots](#-screenshots) · [🧭 Features](#-features) · [🏗️ Architecture](#-architecture-at-a-glance) · [📚 Code walkthrough](docs/IMPLEMENTATION_DESIGN.md) · [⬇️ APK releases](https://github.com/ShreyaRHipparagi/jss-bitchat/releases)
+
+</div>
+
+> **Demo scope:** BitChat uses local Bluetooth links; it has no cloud relay or Internet fallback. Live peer features require both phones to run Mesh and discover one another. Application payloads are not end-to-end encrypted.
 
 - **Architecture & Diagrams:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Detailed implementation walkthrough (screens → ViewModels → repository → Room/BLE):** [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md)
@@ -11,10 +27,9 @@ A decentralized, offline **Bluetooth Low Energy (BLE) multi-hop mesh communicati
 - **Networking Engine Specs:** [docs/networking/engine-guide/README.md](docs/networking/engine-guide/README.md)
 - **Download APK:** [GitHub Releases](https://github.com/ShreyaRHipparagi/jss-bitchat/releases)
 
-GitHub renders the Mermaid diagrams directly in the Markdown files. Start with `ARCHITECTURE.md` for the system and database diagrams, then read `docs/IMPLEMENTATION_DESIGN.md` for the detailed per-feature function paths, state changes, data persistence, transport steps, and failure cases. The in-app **Hub → Design** tab links to both documents; opening them from the phone requires Internet access.
+GitHub renders the Mermaid diagrams directly in the Markdown files. Start with `ARCHITECTURE.md` for module, packet, lifecycle, and database diagrams. Then open [`docs/IMPLEMENTATION_DESIGN.md`](docs/IMPLEMENTATION_DESIGN.md) for **feature-by-feature function paths**: user tap → Compose screen → ViewModel method → repository/use-case → Room and protocol payload → BLE transport → receiving phone → resulting UI state. The guide includes the complete call invite, ringing, answer, audio, and hang-up path, plus file consent, persistence, permissions, and failure states. The in-app **Hub → Design** tab links to the detailed guides; opening them from the phone requires Internet access.
 
-<details>
-<summary>View Android feature screenshots</summary>
+## 📱 Screenshots
 
 | Chats | Broadcasts |
 |---|---|
@@ -28,13 +43,11 @@ GitHub renders the Mermaid diagrams directly in the Markdown files. Start with `
 |---|---|
 | ![Mesh screen](docs/assets/feature-guide/05-mesh.png) | ![Call unavailable screen](docs/assets/feature-guide/06-call-unavailable.png) |
 
-The [PDF feature guide](docs/JSS_BitChat_Feature_Guide.pdf) explains the screens and user flows in more detail.
-
-</details>
+The [illustrated PDF guide](docs/JSS_BitChat_Feature_Guide.pdf) explains the screens and demo steps.
 
 ---
 
-## High-Level System Overview
+## 🏗️ Architecture at a glance
 
 ```mermaid
 flowchart LR
@@ -58,26 +71,44 @@ flowchart LR
 
     BLEA <-->|"BLE GATT (No Wi-Fi / Internet)"| BLEB
     BLEB <-->|"Multi-Hop Relay (TTL <= 5)"| BLEC
+
+    classDef ui fill:#E8F1FF,stroke:#3973C6,color:#142D4E,stroke-width:2px
+    classDef domain fill:#E8F8F0,stroke:#24865A,color:#123B29,stroke-width:2px
+    classDef radio fill:#EEE9FF,stroke:#7650C8,color:#2B1E4C,stroke-width:2px
+    class UIA,UIC ui
+    class REPOA,REPOC domain
+    class BLEA,BLEB,BLEC radio
 ```
 
----
+## 🧭 Features
 
-## Features & Use Cases
-
-| Tab / Module | Capabilities |
+| Experience | What it does |
 |---|---|
-| **Chats** (`:feature:chat`) | 1-on-1 direct messaging & group mesh channels, search, `All / Unread / Groups / Direct` filters, colorful peer avatars, and end-to-end ACK badges (`Queued` → `Relayed` → `Delivered ✓✓` / `Failed`). |
-| **Broadcasts** (`:feature:announcements`) | Role-tagged campus & departmental announcements (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) flooded across nearby BLE devices (initial `TTL = 5`). The composer opens from either the top hero-banner campaign icon or the bottom-right floating button. |
-| **Notes** (`:feature:notes`) | Subject-categorized study cheat sheets (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`) persisted offline in Room and shared over BLE mesh. |
-| **Files** (`:feature:files`) | Document picker (`OpenDocument`), chunked 1.5 KiB Base64 transfer over BLE GATT (up to 64 KiB inline), live chunk progress bars, accept/decline controls, and local storage in `filesDir/received/`. |
-| **Mesh** (`:feature:mesh`) | Foreground BLE service control, one-tap **Turn On Bluetooth** launcher (`ACTION_REQUEST_ENABLE`), Android 8–11 Location Services check, profile editor (`Student / CR / Faculty / Admin`), nearby peer list with signal bars, and privacy-safe telemetry. |
-| **Voice Calls** (`:core:domain` + `:app`) | Full-screen incoming/outgoing call interface, Answer/Decline/End controls, system ringtone, lock-screen call notification, BLE L2CAP voice streaming with GATT mesh fallback. |
+| 💬 **Chats** · `:feature:chat` | Direct messages and group channels, search, filters, and delivery state (`Queued` → `Relayed` → `Delivered` / `Failed`). A network ACK indicates destination delivery; local persistence alone does not. |
+| 📣 **Broadcasts** · `:feature:announcements` | Role-tagged campus notices over mesh. Open the same composer from the top campaign icon or bottom-right floating button. |
+| 📝 **Study notes** · `:feature:notes` | Category-filtered notes saved locally for offline reading and shared as mesh broadcasts when Mesh is running. |
+| 📁 **Files** · `:feature:files` | Live-peer-only transfers up to 64 KiB with receiver Accept/Decline, chunk progress, preview/open, and app-private received-file storage. |
+| 📡 **Mesh** · `:feature:mesh` | Bluetooth permissions and state, foreground service, peer discovery/connection status, local profile, and diagnostics. A cached peer is not necessarily reachable. |
+| 📞 **Voice calls** · `:core:domain` + `:app` | Invite/accept/decline/hang-up signaling, ringtone and call notifications, direct BLE L2CAP audio with GATT mesh audio fallback. L2CAP itself cannot multi-hop. |
+
+### 🔎 Follow a feature through the source
+
+| Feature | Screen → ViewModel → implementation |
+|---|---|
+| Chat | [`ChatScreen`](feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatScreen.kt) → [`ChatViewModel`](feature/chat/src/main/java/com/jss/bitchat/feature/chat/ChatViewModel.kt) → [`CampusMeshRepository.sendMessage()`](core/domain/src/main/java/com/jss/bitchat/core/domain/repository/CampusMeshRepository.kt) → [`AppPayload`](core/protocol/src/main/java/com/jss/bitchat/core/protocol/AppPayload.kt) → `MeshSessionController` / mesh router → destination event handler + Room → ACK updates sender row. |
+| Broadcast | [`AnnouncementsScreen`](feature/announcements/src/main/java/com/jss/bitchat/feature/announcements/AnnouncementsScreen.kt) → [`AnnouncementsViewModel.publish()`](feature/announcements/src/main/java/com/jss/bitchat/feature/announcements/AnnouncementsViewModel.kt) → `CampusMeshRepository.publishAnnouncement()` → Room `AnnouncementDao` + `AnnouncementBroadcast` → mesh broadcast → receiving repository and feed. |
+| Notes | [`NotesScreen`](feature/notes/src/main/java/com/jss/bitchat/feature/notes/NotesScreen.kt) → [`NotesViewModel.publishNote()`](feature/notes/src/main/java/com/jss/bitchat/feature/notes/NotesViewModel.kt) → `CampusMeshRepository.publishSharedNote()` → Room `SharedNoteDao` + `SharedNoteBroadcast` → mesh broadcast → receiver's offline note list. |
+| Files | [`FilesScreen`](feature/files/src/main/java/com/jss/bitchat/feature/files/FilesScreen.kt) → [`FilesViewModel.sendPickedFile()`](feature/files/src/main/java/com/jss/bitchat/feature/files/FilesViewModel.kt) → `CampusMeshRepository.sendFileToPeer()` → `FileOffer` → user consent → sequential `FileChunk`/ACKs → private received file. |
+| Mesh | [`MeshScreen`](feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshScreen.kt) → [`MeshViewModel.startMesh()`](feature/mesh/src/main/java/com/jss/bitchat/feature/mesh/MeshViewModel.kt) → [`MeshSessionController`](core/domain/src/main/java/com/jss/bitchat/core/domain/service/MeshSessionController.kt) → [`MeshForegroundService`](app/src/main/java/com/jss/bitchat/service/MeshForegroundService.kt) → [`BleMeshEngine`](core/bluetooth/src/main/java/com/jss/bitchat/core/bluetooth/BleMeshEngine.kt) → handshake-ready peer state. |
+| Calls | Mesh/Chat call button → feature `startCall(peer)` → [`VoiceCallManager`](core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt) → INVITE/ACCEPT via BLE mesh → [`MainActivity` call UI](app/src/main/java/com/jss/bitchat/MainActivity.kt) + ringtone notification → [`BluetoothVoiceSession`](core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) → L2CAP or GATT audio. |
+
+The detailed walkthrough expands each arrow into function responsibilities, data/state transitions, permissions, ACK semantics, receiver behavior, and failure cases. Begin at [Chat and messages](docs/IMPLEMENTATION_DESIGN.md#feature-2-chats-groups-local-persistence-and-delivery-states), [files](docs/IMPLEMENTATION_DESIGN.md#feature-5-files-and-consent-handshake), or [voice calls end to end](docs/IMPLEMENTATION_DESIGN.md#feature-6-voice-calls).
 
 > **Security note:** Peer IDs and the BLE handshake provide addressing and compatibility, not user authentication. Application payloads are not end-to-end encrypted in the current implementation. Do not treat BitChat as a secure messenger for sensitive content.
 
 ---
 
-## Module Structure
+## 🧩 Module structure
 
 ```text
 jss-bitchat/
@@ -103,7 +134,7 @@ jss-bitchat/
 
 ---
 
-## Build, Test & Flash APK
+## 🛠️ Build, test & install
 
 ### Prerequisites
 - JDK 17+
