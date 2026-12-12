@@ -2,6 +2,8 @@
 
 **JSS BitChat** is an offline, decentralized Bluetooth Low Energy (BLE) multi-hop mesh communication application built for **JSSATE Bengaluru**. It enables 1-on-1 direct messaging, group mesh channels, role-based departmental broadcasts, Bluetooth voice calls, offline shared study notes, and chunked peer-to-peer file sharing with **zero internet, Wi-Fi, or central server dependencies**.
 
+For the implementation HLD, user-flow diagram, feature code paths, database schema, permissions, limitations, and source map, see [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md). This page retains the module dependency graph, protocol details, and packet/state diagrams.
+
 ---
 
 ## 1. Multi-Module Gradle Dependency Graph
@@ -72,7 +74,7 @@ flowchart TB
 | **`:core:ui`** | Android Compose | Material 3 campus theme, vibrant gradients, deterministic peer avatar colors, tag color mappings, and reusable cards. | `Theme.kt`, `Color.kt`, `CampusComponents.kt` |
 | **`:feature:mesh`** | Feature Compose | Start/stop foreground BLE mesh, **Turn On Bluetooth** (`ACTION_REQUEST_ENABLE`), Location Services prompt, runtime permissions, profile editor, nearby peer list with signal bars, and live telemetry feed. | `MeshScreen.kt`, `MeshViewModel.kt` |
 | **`:feature:chat`** | Feature Compose | 1-on-1 direct & group mesh conversations, search, `All / Unread / Groups / Direct` filters, create group channel dialog, message bubbles with `Queued / Relayed / Delivered / Failed` ACK status. | `ChatScreen.kt`, `ChatViewModel.kt` |
-| **`:feature:announcements`** | Feature Compose | Role-tagged campus & departmental broadcasts (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) propagated via multi-hop `sendBroadcast`. | `AnnouncementsScreen.kt`, `AnnouncementsViewModel.kt` |
+| **`:feature:announcements`** | Feature Compose | Role-tagged campus & departmental broadcasts (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) propagated via multi-hop `sendBroadcast`. The same composer opens from the hero-banner campaign icon and bottom-right floating action button. | `AnnouncementsScreen.kt`, `AnnouncementsViewModel.kt` |
 | **`:feature:notes`** | Feature Compose | Offline study notes categorized by subject (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`) with full reader modal and BLE broadcast sharing. | `NotesScreen.kt`, `NotesViewModel.kt` |
 | **`:feature:files`** | Feature Compose | Android Storage Access Framework document picker (`OpenDocument`), 1.5 KiB Base64 chunking over BLE GATT (up to 64 KiB inline), live progress tracking, and local saving under `filesDir/received/`. | `FilesScreen.kt`, `FilesViewModel.kt` |
 | **`:app`** | Android App | `@HiltAndroidApp` entry point, 5-tab Material 3 navigation shell, full-screen call UI and incoming-call notification, adaptive launcher icon, top live status pill, and `MeshForegroundService`. | `MainActivity.kt`, `MeshAlertNotifier.kt`, `BitChatApplication.kt`, `MeshForegroundService.kt` |
@@ -226,6 +228,8 @@ erDiagram
     PEERS ||--o{ FILE_TRANSFERS : "exchanges"
 ```
 
+These edges show ID references in row values. The current Room entities do not declare foreign-key constraints or cascade rules.
+
 ---
 
 ## 6. Binary Wire Protocol & `AppPayload` Specification
@@ -262,7 +266,7 @@ erDiagram
 | `kind` | Feature | Payload Limits & Notes |
 |---|---|---|
 | `"presence"` | Peer identity sync | Shares display name, department, role (`Student/CR/Faculty/Admin`), and campus on connect |
-| `"direct"` | 1-on-1 encrypted chat | Carries `clientMessageId`, sender metadata, and text body |
+| `"direct"` | 1-on-1 chat payload | Carries `clientMessageId`, sender metadata, and text body. The current application payload is not end-to-end encrypted. |
 | `"group"` | Campus channels | Broadcast over mesh tagged with `roomId` and `roomName` |
 | `"announcement"` | Departmental broadcasts | Role-tagged alerts (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) |
 | `"note"` | Shared study notes | Subject-categorized offline notes (`ISE / CS`, `AI & ML`, `Mathematics`, etc.) |

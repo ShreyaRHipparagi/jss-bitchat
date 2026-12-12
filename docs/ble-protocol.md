@@ -6,6 +6,9 @@ ACK semantics, and controlled flooding are defined in
 `docs/networking/engine-guide/03-packet-protocol.md` and
 `docs/networking/engine-guide/06-mesh-routing.md`.
 
+For the application HLD/LLD, feature code paths, Room design, call behavior,
+and current security limitations, see [IMPLEMENTATION_DESIGN.md](IMPLEMENTATION_DESIGN.md).
+
 ## 1. Roles
 
 A phone may act as both roles:

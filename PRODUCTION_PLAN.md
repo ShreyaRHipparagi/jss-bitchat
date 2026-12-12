@@ -15,7 +15,7 @@
 | **JSS BitChat Hub (Demo Page)** | Clicking the app icon did nothing; demo presenters needed features, architecture, team work, and DB visible inside the app. | Clicking **JSS BitChat** opens **JSS BitChat Hub** with 4 clear tabs: `Features`, `Architecture`, `Team & Lead`, and live `Room DB`. |
 | **Notifications & Popups** | No top-bar Bell icon, no popup banners for incoming messages, and no background alerts. | Added top-bar **Notification Bell**, animated **Popup Banner**, and Android tray notifications with deep links. |
 | **My Profile & UI Polish** | Profile editing was hidden; `FACULTY` chip wrapped vertically next to `"Dr. Meera Rao"`; dialogs clipped under keyboard. | Added top-bar **My Profile Avatar**, fixed `CampusTagChip` single-line layout + name ellipsizing, and made all dialogs scrollable. |
-| **Broadcast composer access** | The Broadcasts create action lived only in the header banner. | Added a corner floating megaphone action button that opens the broadcast composer. |
+| **Broadcast composer access** | The Broadcasts composer needed a clear entry point from both ends of the feed. | The same composer opens from the campaign icon in the top hero banner and the floating megaphone button at the bottom-right. |
 | **Bluetooth voice calls** | Calls had a compact alert dialog and no lock-screen wake path for incoming calls. | Added a full-screen call page with Answer/Decline/End and audio controls, Android default incoming ringtone, high-priority full-screen call notification, and lock-screen wake flags. Android 14+ requires Full-screen intent special access; Android may fall back to the call notification if that access is disabled. |
 
 ---

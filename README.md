@@ -3,7 +3,9 @@
 A decentralized, offline **Bluetooth Low Energy (BLE) multi-hop mesh communication application** for **JSSATE Bengaluru**, built in Kotlin with **Jetpack Compose (Material 3)**, **Hilt**, **Room SQLite**, and a clean **12-module Android architecture**.
 
 - **Architecture & Diagrams:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Implementation Design (HLD, LLD, flows & database):** [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md)
 - **Phone Demo & User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
+- **Feature Guide with Screenshots (PDF):** [docs/JSS_BitChat_Feature_Guide.pdf](docs/JSS_BitChat_Feature_Guide.pdf)
 - **Team Workflow & Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Networking Engine Specs:** [docs/networking/engine-guide/README.md](docs/networking/engine-guide/README.md)
 
@@ -42,11 +44,13 @@ flowchart LR
 | Tab / Module | Capabilities |
 |---|---|
 | **Chats** (`:feature:chat`) | 1-on-1 direct messaging & group mesh channels, search, `All / Unread / Groups / Direct` filters, colorful peer avatars, and end-to-end ACK badges (`Queued` → `Relayed` → `Delivered ✓✓` / `Failed`). |
-| **Broadcasts** (`:feature:announcements`) | Role-tagged campus & departmental announcements (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) flooded across nearby BLE devices (`TTL = 5`), with a corner floating action button that opens the broadcast composer. |
+| **Broadcasts** (`:feature:announcements`) | Role-tagged campus & departmental announcements (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) flooded across nearby BLE devices (initial `TTL = 5`). The composer opens from either the top hero-banner campaign icon or the bottom-right floating button. |
 | **Notes** (`:feature:notes`) | Subject-categorized study cheat sheets (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`) persisted offline in Room and shared over BLE mesh. |
 | **Files** (`:feature:files`) | Document picker (`OpenDocument`), chunked 1.5 KiB Base64 transfer over BLE GATT (up to 64 KiB inline), live chunk progress bars, accept/decline controls, and local storage in `filesDir/received/`. |
 | **Mesh** (`:feature:mesh`) | Foreground BLE service control, one-tap **Turn On Bluetooth** launcher (`ACTION_REQUEST_ENABLE`), Android 8–11 Location Services check, profile editor (`Student / CR / Faculty / Admin`), nearby peer list with signal bars, and privacy-safe telemetry. |
 | **Voice Calls** (`:core:domain` + `:app`) | Full-screen incoming/outgoing call interface, Answer/Decline/End controls, system ringtone, lock-screen call notification, BLE L2CAP voice streaming with GATT mesh fallback. |
+
+> **Security note:** Peer IDs and the BLE handshake provide addressing and compatibility, not user authentication. Application payloads are not end-to-end encrypted in the current implementation. Do not treat BitChat as a secure messenger for sensitive content.
 
 ---
 
@@ -68,7 +72,7 @@ jss-bitchat/
 │   ├── announcements/       # Departmental broadcasts UI
 │   ├── notes/               # Shared study notes UI
 │   └── files/               # P2P chunked file transfer UI
-├── docs/                    # BLE protocol & networking engine guides
+├── docs/                    # Implementation design, screenshot guide, BLE protocol & network specs
 ├── ARCHITECTURE.md          # Full Mermaid diagrams & system design
 ├── USER_GUIDE.md            # Multi-phone testing & usage guide
 └── CONTRIBUTING.md          # Branching, ownership & PR checklist

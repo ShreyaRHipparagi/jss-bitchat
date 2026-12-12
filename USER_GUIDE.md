@@ -2,6 +2,8 @@
 
 JSS BitChat works **100% offline** over Bluetooth Low Energy (BLE). You can disable Wi-Fi and Mobile Data on every test phone.
 
+For the implementation HLD/LLD, Mermaid flow diagrams, code paths, database schema, and security boundaries, see [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md). For the illustrated overview of every tab, see the [Feature Guide PDF](docs/JSS_BitChat_Feature_Guide.pdf).
+
 ---
 
 ## 1. Installing on 2 or More Devices
@@ -43,16 +45,17 @@ flowchart LR
 - **Group Channels:** Tap **+** in **Chats** to create a campus/team channel and message all reachable mesh peers.
 
 ### Step 3 — Departmental & Campus Broadcasts (`Broadcasts` Tab)
-- Tap the floating **Megaphone** button in the bottom-right corner.
+- Tap the **Megaphone** action in the top Campus Broadcasts banner or the floating **Megaphone** button in the bottom-right corner. Both open the same composer.
 - Choose a category tag (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`), enter a headline & body, optionally pin as featured, and tap **Broadcast**.
 - Connected phones receive and display the broadcast automatically with your role badge.
+- Broadcast delivery depends on active nearby BitChat peers and Bluetooth routes; a locally published card is not a recipient-by-recipient delivery receipt. Do not rely on it as the sole emergency alert channel.
 
 ### Step 4 — Bluetooth Voice Calls (`Mesh` Tab)
 - Start the mesh on both phones and wait for the target peer to show **Connected**.
 - Tap the phone icon next to that peer. The caller sees **Calling**; the receiving phone shows an incoming call screen with **Answer** and **Decline**.
 - The receiver rings using the phone’s default ringtone. Answer to open the call controls; use **Mute**, **Speaker/Earpiece**, and **End call** as needed.
 - Grant microphone permission when Android asks. Calls need an active BLE mesh connection; they do not use the mobile carrier or internet.
-- Audio uses a direct BLE L2CAP stream when available, with BLE GATT mesh audio as a fallback. The call screen reports the active transport and packet counters.
+- Audio prefers a direct BLE L2CAP stream between the two calling phones, with BLE GATT mesh audio as a fallback when supported. A third phone relaying messages does not guarantee it can bridge direct L2CAP audio. The call screen reports the active transport and packet counters.
 - For calls while the screen is off, allow **Full-screen notifications** for JSS BitChat in Android’s app special-access settings if Android has disabled that access, and keep app notifications enabled. Android 14+ controls full-screen access separately from normal notifications.
 
 ### Step 5 — Offline Study Notes (`Notes` Tab)
@@ -63,6 +66,7 @@ flowchart LR
 - Select a **`(Live)`** connected peer chip.
 - Tap **Pick & Send File** and choose any small file (**up to 64 KiB** for BLE GATT chunk streaming).
 - Watch chunk progress (`x/y chunks`, `0–100%`) complete. Received files are saved inside the app under `filesDir/received/`.
+- Start Mesh before selecting a file. An offline selection is marked `WAITING`; the current implementation does not automatically resume that outgoing transfer when Mesh later starts.
 
 ---
 

@@ -2,6 +2,8 @@
 
 This package is the implementation specification for the networking engine owned by Person 1.
 
+> **Documentation status:** This is the original milestone specification and planning guide, not a checklist of features currently verified on devices. For the current Android implementation, module/code flows, database schema, permission behavior, security boundaries, and known gaps, read [the implementation design](../../IMPLEMENTATION_DESIGN.md) and [the implemented BLE protocol contract](../../ble-protocol.md). The role assignments and unchecked physical-demo criteria below are retained as project history/planning context.
+
 ## Project baseline
 
 - App: JSS BitChat, Android-only offline BLE mesh messaging MVP
