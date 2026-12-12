@@ -210,7 +210,7 @@ class VoiceCallManager @Inject constructor(
             context = context,
             callId = callId,
             sendGattAudio = { frame ->
-                _activeCall.value?.let { call -> sessionController.sendDirect(PeerId(call.peerId), frame) }
+                _activeCall.value?.let { call -> sessionController.sendControl(PeerId(call.peerId), frame) }
             },
             onTransportChanged = { mode -> _activeCall.value = _activeCall.value?.copy(transportMode = mode) },
             onTxPacket = { _activeCall.value = _activeCall.value?.let { it.copy(txPackets = it.txPackets + 1) } },
