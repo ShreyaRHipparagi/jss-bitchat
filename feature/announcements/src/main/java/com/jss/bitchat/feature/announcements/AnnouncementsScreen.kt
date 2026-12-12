@@ -21,11 +21,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,11 +41,11 @@ import com.jss.bitchat.core.domain.model.CampusAnnouncement
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
 import com.jss.bitchat.core.ui.components.GradientHeroBanner
+import com.jss.bitchat.core.ui.components.HeroActionButton
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatEpochTime
 import com.jss.bitchat.core.ui.theme.BroadcastGradient
-import com.jss.bitchat.core.ui.theme.CampusViolet
 import com.jss.bitchat.core.ui.theme.categoryColorsFor
 
 private val ANNOUNCEMENT_TAGS = listOf("All", "Department", "Academic", "Campus Update", "Emergency", "Community")
@@ -65,22 +63,9 @@ fun AnnouncementsScreen(
         )
     }
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = viewModel::openCreateDialog,
-                containerColor = CampusViolet,
-                contentColor = Color.White
-            ) {
-                Icon(Icons.Outlined.Campaign, contentDescription = "Broadcast announcement")
-            }
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
+    LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -88,7 +73,14 @@ fun AnnouncementsScreen(
                     brush = BroadcastGradient,
                     eyebrow = "Role-Based Multi-Hop",
                     title = "Campus Broadcasts",
-                    subtitle = "Share department updates and urgent notices with nearby devices over Bluetooth."
+                    subtitle = "Share department updates and urgent notices with nearby devices over Bluetooth.",
+                    trailing = {
+                        HeroActionButton(
+                            icon = Icons.Outlined.Campaign,
+                            contentDescription = "Create broadcast",
+                            onClick = viewModel::openCreateDialog
+                        )
+                    }
                 )
             }
 
@@ -117,7 +109,6 @@ fun AnnouncementsScreen(
                 }
             }
         }
-    }
 }
 
 @Composable

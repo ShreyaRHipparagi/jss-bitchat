@@ -24,11 +24,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,11 +44,11 @@ import com.jss.bitchat.core.domain.model.CampusSharedNote
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
 import com.jss.bitchat.core.ui.components.GradientHeroBanner
+import com.jss.bitchat.core.ui.components.HeroActionButton
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatByteSize
 import com.jss.bitchat.core.ui.components.formatEpochTime
-import com.jss.bitchat.core.ui.theme.CampusSecondary
 import com.jss.bitchat.core.ui.theme.StudyNotesGradient
 import com.jss.bitchat.core.ui.theme.categoryColorsFor
 
@@ -73,22 +71,9 @@ fun NotesScreen(
         )
     }
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = viewModel::openCreateDialog,
-                containerColor = CampusSecondary,
-                contentColor = Color.White
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.NoteAdd, contentDescription = "Share study note")
-            }
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
+    LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -96,7 +81,14 @@ fun NotesScreen(
                     brush = StudyNotesGradient,
                     eyebrow = "Offline Room Cache",
                     title = "Shared Study Notes",
-                    subtitle = "Keep useful class notes on-device and share them with nearby classmates."
+                    subtitle = "Keep useful class notes on-device and share them with nearby classmates.",
+                    trailing = {
+                        HeroActionButton(
+                            icon = Icons.AutoMirrored.Outlined.NoteAdd,
+                            contentDescription = "Create study note",
+                            onClick = viewModel::openCreateDialog
+                        )
+                    }
                 )
             }
 
@@ -125,7 +117,6 @@ fun NotesScreen(
                 }
             }
         }
-    }
 }
 
 @Composable
