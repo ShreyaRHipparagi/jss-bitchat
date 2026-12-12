@@ -11,6 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Transport](https://img.shields.io/badge/Transport-Bluetooth%20LE-0082FC?logo=bluetooth&logoColor=white)](docs/ble-protocol.md)
 [![Storage](https://img.shields.io/badge/Storage-Room%20%2B%20DataStore-6C5CE7)](docs/IMPLEMENTATION_DESIGN.md#database-design)
+[![Demo APK](https://img.shields.io/github/v/release/ShreyaRHipparagi/jss-bitchat?include_prereleases&label=Demo%20APK)](https://github.com/ShreyaRHipparagi/jss-bitchat/releases/tag/v1.0.0-demo)
 
 [📱 Screenshots](#-screenshots) · [🧭 Features](#-features) · [🏗️ Architecture](#-architecture-at-a-glance) · [📚 Code walkthrough](docs/IMPLEMENTATION_DESIGN.md) · [⬇️ APK releases](https://github.com/ShreyaRHipparagi/jss-bitchat/releases)
 
@@ -103,8 +104,6 @@ flowchart LR
 | Calls | Mesh/Chat call button → feature `startCall(peer)` → [`VoiceCallManager`](core/domain/src/main/java/com/jss/bitchat/core/domain/voice/VoiceCallManager.kt) → INVITE/ACCEPT via BLE mesh → [`MainActivity` call UI](app/src/main/java/com/jss/bitchat/MainActivity.kt) + ringtone notification → [`BluetoothVoiceSession`](core/domain/src/main/java/com/jss/bitchat/core/domain/voice/BluetoothVoiceSession.kt) → L2CAP or GATT audio. |
 
 The detailed walkthrough expands each arrow into function responsibilities, data/state transitions, permissions, ACK semantics, receiver behavior, and failure cases. Begin at [Chat and messages](docs/IMPLEMENTATION_DESIGN.md#feature-2-chats-groups-local-persistence-and-delivery-states), [files](docs/IMPLEMENTATION_DESIGN.md#feature-5-files-and-consent-handshake), or [voice calls end to end](docs/IMPLEMENTATION_DESIGN.md#feature-6-voice-calls).
-
-> **Security note:** Peer IDs and the BLE handshake provide addressing and compatibility, not user authentication. Application payloads are not end-to-end encrypted in the current implementation. Do not treat BitChat as a secure messenger for sensitive content.
 
 ---
 
