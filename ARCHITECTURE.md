@@ -1,6 +1,6 @@
 # JSS BitChat — Modular Production Architecture
 
-**JSS BitChat** is an offline, decentralized Bluetooth Low Energy (BLE) multi-hop mesh communication application built for **JSSATE Bengaluru**. It enables 1-on-1 direct messaging, group mesh channels, role-based departmental broadcasts, offline shared study notes, and chunked peer-to-peer file sharing with **zero internet, Wi-Fi, or central server dependencies**.
+**JSS BitChat** is an offline, decentralized Bluetooth Low Energy (BLE) multi-hop mesh communication application built for **JSSATE Bengaluru**. It enables 1-on-1 direct messaging, group mesh channels, role-based departmental broadcasts, Bluetooth voice calls, offline shared study notes, and chunked peer-to-peer file sharing with **zero internet, Wi-Fi, or central server dependencies**.
 
 ---
 
@@ -68,14 +68,14 @@ flowchart TB
 | **`:core:mesh`** | Pure JVM | Controlled-flooding router (`MeshRouter`), `DuplicateCache`, `ForwardingQueue`, `AckManager`, `RetryPolicy`, `PacketTransport`, `LocalPeerIdentity`, and deterministic multi-node simulation harness. | `MeshRouter.kt`, `AckManager.kt`, `LocalPeerIdentity.kt`, `MeshSimulationTest.kt` |
 | **`:core:bluetooth`** | Android Library | Android BLE Central + Peripheral GATT transport, scan/advertise lifecycle, MTU negotiation, frame fragmentation/reassembly, `BleCapabilities` (including Location service check on Android 8–11), live `BleAdapterMonitor` (`ACTION_STATE_CHANGED`), and typed `BleStartResult`. | `BleConnectionManager.kt`, `BleMeshEngine.kt`, `BleAdapterMonitor.kt`, `BleStartResult.kt` |
 | **`:core:database`** | Android Library | Local persistence via **Room 2.6.1** (`BitChatDatabase`, 6 entities, 6 DAOs) and **DataStore** (`DataStoreLocalIdentityStore` for 128-bit random `PeerId`, `UserProfileStore` for campus name/department/role). | `BitChatDatabase.kt`, `PeerEntity.kt`, `MessageEntity.kt`, `DatabaseModule.kt` |
-| **`:core:domain`** | Android Library | Application-scoped `MeshSessionController` (Hilt singleton bridging `BleMeshEngine` + Bluetooth OFF recovery) and `CampusMeshRepository` (single source of truth wiring inbound `MeshEvent`s to Room DAOs + BLE chunked file reassembly). | `MeshSessionController.kt`, `CampusMeshRepository.kt`, `CampusModels.kt` |
+| **`:core:domain`** | Android Library | Application-scoped `MeshSessionController` (Hilt singleton bridging `BleMeshEngine` + Bluetooth OFF recovery), `CampusMeshRepository`, and `VoiceCallManager`/`BluetoothVoiceSession` for call signaling, microphone capture, ADPCM audio, and transport fallback. | `MeshSessionController.kt`, `CampusMeshRepository.kt`, `VoiceCallManager.kt`, `BluetoothVoiceSession.kt` |
 | **`:core:ui`** | Android Compose | Material 3 campus theme, vibrant gradients, deterministic peer avatar colors, tag color mappings, and reusable cards. | `Theme.kt`, `Color.kt`, `CampusComponents.kt` |
 | **`:feature:mesh`** | Feature Compose | Start/stop foreground BLE mesh, **Turn On Bluetooth** (`ACTION_REQUEST_ENABLE`), Location Services prompt, runtime permissions, profile editor, nearby peer list with signal bars, and live telemetry feed. | `MeshScreen.kt`, `MeshViewModel.kt` |
 | **`:feature:chat`** | Feature Compose | 1-on-1 direct & group mesh conversations, search, `All / Unread / Groups / Direct` filters, create group channel dialog, message bubbles with `Queued / Relayed / Delivered / Failed` ACK status. | `ChatScreen.kt`, `ChatViewModel.kt` |
 | **`:feature:announcements`** | Feature Compose | Role-tagged campus & departmental broadcasts (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) propagated via multi-hop `sendBroadcast`. | `AnnouncementsScreen.kt`, `AnnouncementsViewModel.kt` |
 | **`:feature:notes`** | Feature Compose | Offline study notes categorized by subject (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`) with full reader modal and BLE broadcast sharing. | `NotesScreen.kt`, `NotesViewModel.kt` |
 | **`:feature:files`** | Feature Compose | Android Storage Access Framework document picker (`OpenDocument`), 1.5 KiB Base64 chunking over BLE GATT (up to 64 KiB inline), live progress tracking, and local saving under `filesDir/received/`. | `FilesScreen.kt`, `FilesViewModel.kt` |
-| **`:app`** | Android App | `@HiltAndroidApp` entry point, 5-tab Material 3 navigation shell, adaptive launcher icon, top live status pill, and `MeshForegroundService`. | `MainActivity.kt`, `BitChatApplication.kt`, `MeshForegroundService.kt` |
+| **`:app`** | Android App | `@HiltAndroidApp` entry point, 5-tab Material 3 navigation shell, full-screen call UI and incoming-call notification, adaptive launcher icon, top live status pill, and `MeshForegroundService`. | `MainActivity.kt`, `MeshAlertNotifier.kt`, `BitChatApplication.kt`, `MeshForegroundService.kt` |
 
 ---
 
@@ -269,6 +269,16 @@ erDiagram
 | `"file_offer"` | P2P file transfer start | Announces `transferId`, `fileName`, `mimeType`, `sizeBytes`, `totalChunks` |
 | `"file_chunk"` | BLE chunk payload | 1,536 raw bytes Base64-encoded per packet (up to 64 KiB inline over BLE GATT) |
 | `"file_ack"` | Transfer confirmation | Accepts/declines or confirms complete chunk reassembly on disk |
+| `"call_signal"` | Voice-call control | Carries `callId`, caller identity, L2CAP PSM, and `INVITE / ACCEPT / DECLINE / BUSY / HANGUP` state |
+| `"call_audio"` | GATT voice fallback | Compact ADPCM audio frame with call ID, sequence, 8 kHz sample metadata, and Base64 frame data |
+
+### Bluetooth voice calls
+
+- The UI presents a full-screen call page with large **Answer** and **Decline** controls for incoming calls, **Cancel** while dialing, and **Mute**, **Speaker/Earpiece**, and **End call** controls when connected.
+- Incoming calls play the device's default ringtone and post a high-priority `CATEGORY_CALL` notification with a full-screen intent so Android can wake the lock screen.
+- On Android 14 and later, full-screen intents require `USE_FULL_SCREEN_INTENT` special access. If the OS denies it, Android shows the call notification instead; users can grant access from the notification action or app special-access settings.
+- Audio uses a direct BLE L2CAP CoC stream when available. It falls back to ADPCM audio frames routed over BLE GATT mesh CONTROL packets; the call screen identifies the active transport.
+- Calls require an active mesh process and a connected peer. BLE relays may carry signaling and GATT audio frames; L2CAP audio is a direct peer link.
 
 ---
 

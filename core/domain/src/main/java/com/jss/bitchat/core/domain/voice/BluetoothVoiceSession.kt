@@ -12,6 +12,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
@@ -67,6 +69,8 @@ class BluetoothVoiceSession(
     )
 
     private var toneJob: Job? = null
+    @Volatile
+    private var ringtone: Ringtone? = null
     private var captureJob: Job? = null
     private var gattDrainJob: Job? = null
     private var l2capReadJob: Job? = null
@@ -96,7 +100,33 @@ class BluetoothVoiceSession(
 
     fun startRingingTone(incoming: Boolean) {
         if (closed.get() || audioStarted.get()) return
-        toneJob?.cancel()
+        stopRingingTone()
+        if (incoming) {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val systemRingtone = uri?.let { runCatching { RingtoneManager.getRingtone(context, it) }.getOrNull() }
+            if (systemRingtone != null) {
+                systemRingtone.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                ringtone = systemRingtone
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    systemRingtone.isLooping = true
+                }
+                runCatching { systemRingtone.play() }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    toneJob = scope.launch {
+                        while (isActive && !closed.get() && !audioStarted.get()) {
+                            delay(1_000L)
+                            if (ringtone === systemRingtone && !systemRingtone.isPlaying) {
+                                runCatching { systemRingtone.play() }
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
         toneJob = scope.launch {
             val stream = if (incoming) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
             val tone = runCatching { ToneGenerator(stream, 45) }.getOrNull() ?: return@launch
@@ -117,6 +147,8 @@ class BluetoothVoiceSession(
     fun stopRingingTone() {
         toneJob?.cancel()
         toneJob = null
+        runCatching { ringtone?.stop() }
+        ringtone = null
     }
 
     fun setMuted(isMuted: Boolean) {

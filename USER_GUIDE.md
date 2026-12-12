@@ -43,15 +43,23 @@ flowchart LR
 - **Group Channels:** Tap **+** in **Chats** to create a campus/team channel and message all reachable mesh peers.
 
 ### Step 3 — Departmental & Campus Broadcasts (`Broadcasts` Tab)
-- Tap the violet **Megaphone (+)** button.
+- Tap the floating **Megaphone** button in the bottom-right corner.
 - Choose a category tag (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`), enter a headline & body, optionally pin as featured, and tap **Broadcast**.
 - Connected phones receive and display the broadcast automatically with your role badge.
 
-### Step 4 — Offline Study Notes (`Notes` Tab)
+### Step 4 — Bluetooth Voice Calls (`Mesh` Tab)
+- Start the mesh on both phones and wait for the target peer to show **Connected**.
+- Tap the phone icon next to that peer. The caller sees **Calling**; the receiving phone shows an incoming call screen with **Answer** and **Decline**.
+- The receiver rings using the phone’s default ringtone. Answer to open the call controls; use **Mute**, **Speaker/Earpiece**, and **End call** as needed.
+- Grant microphone permission when Android asks. Calls need an active BLE mesh connection; they do not use the mobile carrier or internet.
+- Audio uses a direct BLE L2CAP stream when available, with BLE GATT mesh audio as a fallback. The call screen reports the active transport and packet counters.
+- For calls while the screen is off, allow **Full-screen notifications** for JSS BitChat in Android’s app special-access settings if Android has disabled that access, and keep app notifications enabled. Android 14+ controls full-screen access separately from normal notifications.
+
+### Step 5 — Offline Study Notes (`Notes` Tab)
 - Tap the blue **Note (+)** button, choose a subject (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`), and tap **Share Note**.
 - Nearby phones store the note in their local Room database so it stays readable offline anytime.
 
-### Step 5 — Peer-to-Peer File Sharing (`Files` Tab)
+### Step 6 — Peer-to-Peer File Sharing (`Files` Tab)
 - Select a **`(Live)`** connected peer chip.
 - Tap **Pick & Send File** and choose any small file (**up to 64 KiB** for BLE GATT chunk streaming).
 - Watch chunk progress (`x/y chunks`, `0–100%`) complete. Received files are saved inside the app under `filesDir/received/`.
@@ -65,6 +73,8 @@ flowchart LR
 | **"Bluetooth is Turned Off"** amber banner | Tap **Turn On Bluetooth** directly inside the Mesh card, or enable Bluetooth in Quick Settings. |
 | **"Location Services Required"** (Android 8–11) | Android OS requires GPS/Location enabled for BLE scanning on API 26–30. Tap **Enable Location**. |
 | **Peers don't appear after tapping Start Mesh** | Verify both devices show `Mesh Active` with `Scanning ON · Advertising ON` and are within ~10 meters. Check that OEM battery savers (Xiaomi HyperOS / Realme ColorOS) are not killing background Bluetooth. |
+| **Incoming call does not open over the lock screen** | Allow Android’s **Full-screen notifications** special access for JSS BitChat and enable notifications for the Incoming calls channel. The call notification remains available if Android restricts full-screen launch. |
+| **Call says peer is unavailable** | Keep the mesh running on both phones and wait for the peer to show **Connected** before calling. Move the phones closer if the BLE link drops. |
 | **File transfer rejected ("exceeds 64 KiB limit")** | Inline BLE GATT chunk transfers support files up to **64 KiB** (1.5 KiB per chunk). Share smaller study notes, code files, or compressed text documents. |
 | **Message exceeds packet size limit** | Single chat messages, broadcasts, and notes must fit inside **4,020 bytes** (UTF-8 JSON envelope). Split longer text across multiple messages or share as a `.txt` file under **Files**. |
 

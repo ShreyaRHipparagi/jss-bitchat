@@ -15,6 +15,8 @@
 | **JSS BitChat Hub (Demo Page)** | Clicking the app icon did nothing; demo presenters needed features, architecture, team work, and DB visible inside the app. | Clicking **JSS BitChat** opens **JSS BitChat Hub** with 4 clear tabs: `Features`, `Architecture`, `Team & Lead`, and live `Room DB`. |
 | **Notifications & Popups** | No top-bar Bell icon, no popup banners for incoming messages, and no background alerts. | Added top-bar **Notification Bell**, animated **Popup Banner**, and Android tray notifications with deep links. |
 | **My Profile & UI Polish** | Profile editing was hidden; `FACULTY` chip wrapped vertically next to `"Dr. Meera Rao"`; dialogs clipped under keyboard. | Added top-bar **My Profile Avatar**, fixed `CampusTagChip` single-line layout + name ellipsizing, and made all dialogs scrollable. |
+| **Broadcast composer access** | The Broadcasts create action lived only in the header banner. | Added a corner floating megaphone action button that opens the broadcast composer. |
+| **Bluetooth voice calls** | Calls had a compact alert dialog and no lock-screen wake path for incoming calls. | Added a full-screen call page with Answer/Decline/End and audio controls, Android default incoming ringtone, high-priority full-screen call notification, and lock-screen wake flags. Android 14+ requires Full-screen intent special access; Android may fall back to the call notification if that access is disabled. |
 
 ---
 
@@ -36,7 +38,7 @@ flowchart TB
 
 ## 3. Who Built What
 
-- **Shreya R Hipparagi (Project Lead — Newly Designed & Built All):** Designed the 12-module Android architecture, built the offline Bluetooth mesh engine, delivery ticks, `1.5 KB` chunked file transfer, offline Room SQLite DB (`6` tables), Material 3 UI (`Chats`, `Broadcasts`, `Notes`, `Files`, `Mesh`), Notification Bell, live popups, Profile sync, DB Inspector, adaptive app icon, documentation, and `135` verified unit tests + real 2-phone testing.
+- **Shreya R Hipparagi (Project Lead — Newly Designed & Built All):** Designed the Android architecture, built the offline Bluetooth mesh engine, delivery ticks, `1.5 KB` chunked file transfer, Bluetooth voice calls (L2CAP with GATT mesh fallback), offline Room SQLite DB (`6` tables), Material 3 UI (`Chats`, `Broadcasts`, `Notes`, `Files`, `Mesh`), Notification Bell, live popups, Profile sync, DB Inspector, adaptive app icon, documentation, and `140` unique unit tests.
 - **Sanjay (`kessanjay` — Initial Networking):** Contributed starter standalone Bluetooth files and draft notes; upgraded by Shreya for Bluetooth-OFF recovery, Location permissions, background service compliance, and two-phone stability.
 - **Shreya T (`tuppad.shreya29` — Initial Web Mockup):** Created a static HTML/CSS/JS campus website mockup; replaced with native Jetpack Compose screens wired to Bluetooth & Room by Shreya R Hipparagi.
 - **Lohit (`lohith umadi` — Web Database API `DataBase-L`):** Built a Node.js + PostgreSQL server prototype for the static web mockup; replaced for offline Android with on-device **Room SQLite (`jss_bitchat.db`)** by Shreya R Hipparagi.
@@ -49,3 +51,8 @@ flowchart TB
 2. Tap your **Profile Avatar** (top-right) -> show Name, Role, Peer ID, and **Save & Sync**.
 3. Open **Mesh** tab -> tap **Start Mesh** on both phones -> wait ~2 seconds for `Mesh · 1` and live peer status.
 4. Send a **DM Chat**, **Broadcast**, **Study Note**, or **File** -> point out the live **Popup Banner**, **Bell badge**, **`Delivered ✓✓`**, **File Preview / Open**, and live count increment inside **Room DB**.
+5. Place a **Bluetooth call** between the connected phones. Verify the incoming ringtone, full-screen Answer/Decline page, connected transport, and End call controls. For lock-screen wake on Android 14+, confirm Full-screen intent special access is enabled.
+
+### Current verification note
+
+The latest local build passed all `140` unique JVM unit tests and was installed on the connected A001 and Realme RMX5116 phones. Both Android 16 devices report full-screen intent access granted. The Broadcasts FAB and incoming/outgoing call screens rendered on-device in the previous device run. A fresh screen-off incoming call and completed live audio session were not verified after adding the lock-screen notification path; repeat the call walkthrough above with one phone locked and the other available.

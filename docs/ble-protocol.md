@@ -224,3 +224,23 @@ permissions are granted. The service declares
   system kill; the user must start it again.
 - `POST_NOTIFICATIONS` is declared for Android 13+ but is not required for the
   foreground service itself.
+
+## 13. Bluetooth voice calls
+
+Voice calling is implemented in the Android application layer above the mesh
+router. Signaling uses typed `call_signal` application payloads (`INVITE`,
+`ACCEPT`, `DECLINE`, `BUSY`, and `HANGUP`). An invite advertises the caller's
+L2CAP PSM when direct audio is available.
+
+- Audio prefers a direct BLE L2CAP Credit Based Channel (CoC) socket between
+  the two phones. That audio stream uses a 15-byte `JV` header followed by
+  IMA-ADPCM bytes.
+- When L2CAP is unavailable, 8 kHz ADPCM frames use `call_audio` CONTROL
+  payloads and can be forwarded over the BLE mesh.
+- Call setup requires a running mesh and a connected peer. BLE relay transport
+  can carry signaling and GATT audio; L2CAP audio is direct between peers.
+- The app rings with the device's default ringtone and posts a full-screen
+  incoming-call notification. Android 14+ may require the user to enable
+  **Full-screen notifications** special access for JSS BitChat. Without that
+  access, Android presents the high-priority call notification without
+  launching the full-screen activity.

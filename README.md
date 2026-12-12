@@ -42,10 +42,11 @@ flowchart LR
 | Tab / Module | Capabilities |
 |---|---|
 | **Chats** (`:feature:chat`) | 1-on-1 direct messaging & group mesh channels, search, `All / Unread / Groups / Direct` filters, colorful peer avatars, and end-to-end ACK badges (`Queued` → `Relayed` → `Delivered ✓✓` / `Failed`). |
-| **Broadcasts** (`:feature:announcements`) | Role-tagged campus & departmental announcements (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) flooded across nearby BLE devices (`TTL = 5`). |
+| **Broadcasts** (`:feature:announcements`) | Role-tagged campus & departmental announcements (`Department`, `Academic`, `Campus Update`, `Emergency`, `Community`) flooded across nearby BLE devices (`TTL = 5`), with a corner floating action button that opens the broadcast composer. |
 | **Notes** (`:feature:notes`) | Subject-categorized study cheat sheets (`ISE / CS`, `AI & ML`, `Mathematics`, `Electronics`, `General`) persisted offline in Room and shared over BLE mesh. |
 | **Files** (`:feature:files`) | Document picker (`OpenDocument`), chunked 1.5 KiB Base64 transfer over BLE GATT (up to 64 KiB inline), live chunk progress bars, accept/decline controls, and local storage in `filesDir/received/`. |
 | **Mesh** (`:feature:mesh`) | Foreground BLE service control, one-tap **Turn On Bluetooth** launcher (`ACTION_REQUEST_ENABLE`), Android 8–11 Location Services check, profile editor (`Student / CR / Faculty / Admin`), nearby peer list with signal bars, and privacy-safe telemetry. |
+| **Voice Calls** (`:core:domain` + `:app`) | Full-screen incoming/outgoing call interface, Answer/Decline/End controls, system ringtone, lock-screen call notification, BLE L2CAP voice streaming with GATT mesh fallback. |
 
 ---
 
@@ -53,13 +54,13 @@ flowchart LR
 
 ```text
 jss-bitchat/
-├── app/                     # MainActivity, adaptive icon, NavigationBar, MeshForegroundService
+├── app/                     # MainActivity, call/lock-screen UI, adaptive icon, NavigationBar, MeshForegroundService
 ├── core/
 │   ├── protocol/            # Pure JVM 76B binary header + typed JSON AppPayloadCodec
 │   ├── mesh/                # Pure JVM MeshRouter, AckManager, DuplicateCache, simulation tests
 │   ├── bluetooth/           # BLE GATT client/server, scanner/advertiser, BleAdapterMonitor
 │   ├── database/            # Room 2.6.1 BitChatDatabase (6 entities/DAOs) + DataStore stores
-│   ├── domain/              # MeshSessionController + CampusMeshRepository
+│   ├── domain/              # MeshSessionController, CampusMeshRepository, VoiceCallManager & audio session
 │   └── ui/                  # Material 3 theme, vibrant gradients, avatar palettes, components
 ├── feature/
 │   ├── mesh/                # Mesh control, BT-off recovery, peers, profile, telemetry UI
@@ -95,12 +96,14 @@ adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
 ```
 
 ### Verified Test Summary
-- `:core:protocol`: 3 suites, 30 tests, 0 failures
-- `:core:mesh`: 8 suites, 39 tests, 0 failures
+- `:core:protocol`: 4 suites, 33 tests, 0 failures
+- `:core:mesh`: 9 suites, 40 tests, 0 failures
 - `:core:bluetooth`: 9 suites, 46 tests, 0 failures
 - `:core:database`: 2 suites, 6 tests, 0 failures
-- `:core:domain`: 2 suites, 11 tests, 0 failures
+- `:core:domain`: 3 suites, 12 tests, 0 failures
 - `:app`: 1 suite, 3 tests, 0 failures
-- **Total:** **25 suites, 135 unit tests passing (0 failures, 0 errors)**
+- **Total:** **28 unique suites, 140 unit tests passing (0 failures, 0 errors)**
+
+Android runs the Android-library and app unit tests in both debug and release variants; the total above counts each suite once.
 
 See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the complete production readiness audit, architecture diagrams, team contribution matrix, and two-phone demo guide.

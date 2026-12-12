@@ -1,5 +1,6 @@
 package com.jss.bitchat
 
+import android.app.Activity
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,14 +31,18 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.BluetoothDisabled
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.CallEnd
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.automirrored.outlined.VolumeDown
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +76,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jss.bitchat.core.domain.model.AlertKind
@@ -125,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyIncomingCallWindow(intent)
         dispatchDeepLink(intent)
         setContent {
             JSSBitChatTheme {
@@ -139,7 +150,30 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        applyIncomingCallWindow(intent)
         dispatchDeepLink(intent)
+    }
+
+    private fun applyIncomingCallWindow(intent: Intent?) {
+        val incomingCall = intent?.getBooleanExtra(MeshAlertNotifier.EXTRA_INCOMING_CALL, false) == true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(incomingCall)
+            setTurnScreenOn(incomingCall)
+        } else {
+            @Suppress("DEPRECATION")
+            if (incomingCall) {
+                window.addFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            } else {
+                window.clearFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
+        }
     }
 
     private fun dispatchDeepLink(intent: Intent?) {
@@ -186,6 +220,28 @@ fun JSSBitChatApp(
             activeTab = externalNavRequest.tab
             pendingDirectChatId = externalNavRequest.conversationId
             onConsumedExternalNav()
+        }
+    }
+
+    LaunchedEffect(activeCall?.phase) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val showOnLockScreen = activeCall?.phase == CallPhase.INCOMING_RINGING
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            activity.setShowWhenLocked(showOnLockScreen)
+            activity.setTurnScreenOn(showOnLockScreen)
+        } else {
+            @Suppress("DEPRECATION")
+            if (showOnLockScreen) {
+                activity.window.addFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            } else {
+                activity.window.clearFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
         }
     }
 
@@ -472,81 +528,193 @@ private fun AppCallDialog(
 ) {
     val unavailable = call.phase == CallPhase.ENDED &&
         (call.statusNote.contains("offline", ignoreCase = true) || call.statusNote.contains("range", ignoreCase = true))
-    val title = when {
+    val incoming = call.phase == CallPhase.INCOMING_RINGING
+    val active = call.phase == CallPhase.ACTIVE
+    val terminal = call.phase == CallPhase.ENDED
+    val headline = when {
         unavailable -> "Peer unavailable"
-        call.phase == CallPhase.INCOMING_RINGING -> "Incoming call"
+        incoming -> "Incoming call"
         call.phase == CallPhase.OUTGOING_RINGING -> "Calling"
-        call.phase == CallPhase.CONNECTING_AUDIO -> "Connecting call"
-        call.phase == CallPhase.ACTIVE -> "Call connected"
+        call.phase == CallPhase.CONNECTING_AUDIO -> "Connecting"
+        active -> "Connected"
         else -> "Call ended"
     }
-    val statusIcon = if (unavailable) Icons.Outlined.BluetoothDisabled else Icons.Outlined.Call
-    val statusTint = when {
-        unavailable -> AlertAmber
-        call.phase == CallPhase.ACTIVE -> LiveGreen
-        else -> MaterialTheme.colorScheme.primary
-    }
-    val statusContainer = when {
-        unavailable -> AlertAmberContainer
-        call.phase == CallPhase.ACTIVE -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.secondaryContainer
-    }
+    val onDismiss = if (incoming) onDecline else onHangUp
 
-    AlertDialog(
-        onDismissRequest = if (call.phase == CallPhase.INCOMING_RINGING) onDecline else onHangUp,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(shape = CircleShape, color = statusContainer) {
-                    Box(
-                        modifier = Modifier.size(44.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(statusIcon, contentDescription = null, tint = statusTint)
-                    }
-                }
-                Column {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                    Text(call.peerName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = statusContainer
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF0B1712)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF173C30), Color(0xFF0B1712), Color(0xFF07100D))
+                        )
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp, vertical = 38.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = call.statusNote.ifBlank { call.phase.name.replace('_', ' ').lowercase() },
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "JSS BITCHAT · BLUETOOTH",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.68f)
                     )
+                    Spacer(Modifier.weight(1f))
+                    PeerAvatar(
+                        name = call.peerName,
+                        isOnline = !terminal && !unavailable,
+                        size = 116.dp,
+                        containerColor = Color(0xFFD8F6E5),
+                        contentColor = Color(0xFF14583C)
+                    )
+                    Spacer(modifier = Modifier.height(28.dp))
+                    Text(
+                        text = call.peerName,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (call.peerRole.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = call.peerRole,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White.copy(alpha = 0.65f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Text(
+                        text = when {
+                            unavailable -> "Move closer and wait for this peer to reconnect."
+                            incoming -> "Incoming voice call"
+                            active -> call.statusNote
+                            terminal -> call.statusNote
+                            else -> call.statusNote.ifBlank { headline }
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (unavailable) Color(0xFFFFD18D) else Color.White.copy(alpha = 0.78f)
+                    )
+                    if (active) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "${call.transportMode.label}  ·  ${call.txPackets} sent  ·  ${call.rxPackets} received",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.58f)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+
+                    when {
+                        incoming -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CallAction(
+                                    label = "Decline",
+                                    description = "Decline call",
+                                    icon = Icons.Outlined.CallEnd,
+                                    color = Color(0xFFDC3F48),
+                                    onClick = onDecline
+                                )
+                                CallAction(
+                                    label = "Answer",
+                                    description = "Answer call",
+                                    icon = Icons.Outlined.Call,
+                                    color = Color(0xFF16A765),
+                                    onClick = onAnswer
+                                )
+                            }
+                        }
+                        active -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CallAction(
+                                    label = if (call.isMuted) "Unmute" else "Mute",
+                                    description = if (call.isMuted) "Unmute microphone" else "Mute microphone",
+                                    icon = if (call.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                                    color = if (call.isMuted) Color(0xFF467766) else Color(0xFF274B3F),
+                                    onClick = onToggleMute
+                                )
+                                CallAction(
+                                    label = "End call",
+                                    description = "End call",
+                                    icon = Icons.Outlined.CallEnd,
+                                    color = Color(0xFFDC3F48),
+                                    onClick = onHangUp
+                                )
+                                CallAction(
+                                    label = if (call.isSpeakerphoneOn) "Earpiece" else "Speaker",
+                                    description = if (call.isSpeakerphoneOn) "Use earpiece" else "Use speaker",
+                                    icon = if (call.isSpeakerphoneOn) Icons.AutoMirrored.Outlined.VolumeDown else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    color = Color(0xFF274B3F),
+                                    onClick = onToggleSpeaker
+                                )
+                            }
+                        }
+                        else -> {
+                            CallAction(
+                                label = if (terminal || unavailable) "Close" else "Cancel call",
+                                description = if (terminal || unavailable) "Close call screen" else "Cancel call",
+                                icon = Icons.Outlined.CallEnd,
+                                color = Color(0xFFDC3F48),
+                                onClick = onDismiss
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(32.dp))
                 }
-                if (call.phase == CallPhase.ACTIVE) {
-                    Text("${call.transportMode.label} · ${call.txPackets} sent · ${call.rxPackets} received")
-                }
-            }
-        },
-        confirmButton = {
-            when (call.phase) {
-                CallPhase.INCOMING_RINGING -> TextButton(onClick = onAnswer) { Text("Answer") }
-                CallPhase.OUTGOING_RINGING, CallPhase.CONNECTING_AUDIO, CallPhase.ACTIVE -> TextButton(onClick = onHangUp) { Text("End call") }
-                CallPhase.ENDED -> TextButton(onClick = onHangUp) { Text("Close") }
-            }
-        },
-        dismissButton = {
-            when {
-                call.phase == CallPhase.INCOMING_RINGING -> TextButton(onClick = onDecline) { Text("Decline") }
-                call.phase == CallPhase.ACTIVE -> Row {
-                    TextButton(onClick = onToggleMute) { Text(if (call.isMuted) "Unmute" else "Mute") }
-                    TextButton(onClick = onToggleSpeaker) { Text(if (call.isSpeakerphoneOn) "Earpiece" else "Speaker") }
-                }
-                call.phase == CallPhase.ENDED -> Unit
-                else -> TextButton(onClick = onHangUp) { Text("Cancel") }
             }
         }
-    )
+    }
+}
+
+@Composable
+private fun CallAction(
+    label: String,
+    description: String,
+    icon: ImageVector,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = description },
+            shape = CircleShape,
+            color = color,
+            contentColor = Color.White
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(label, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium)
+    }
 }
 
 @Composable

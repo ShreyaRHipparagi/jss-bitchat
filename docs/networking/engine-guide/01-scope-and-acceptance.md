@@ -24,7 +24,7 @@ Build a local, decentralized networking engine that lets JSS BitChat devices dis
 
 - Cloud backend, Firebase or internet-based message delivery.
 - Wi-Fi Direct or Wi-Fi mesh.
-- Audio/video calling.
+- Real-time audio/video calling is outside the networking-engine milestone. The Android app implements voice calls above this engine using call-control payloads and BLE L2CAP/GATT transports; video calls are not implemented.
 - Large-file transfer.
 - Group key management and production-grade E2E encryption.
 - Automatic operation after force-stop.

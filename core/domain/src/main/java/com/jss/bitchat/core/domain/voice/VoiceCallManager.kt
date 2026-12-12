@@ -8,6 +8,7 @@ import com.jss.bitchat.core.domain.model.CallPhase
 import com.jss.bitchat.core.domain.model.CampusPeer
 import com.jss.bitchat.core.domain.model.VoiceTransportMode
 import com.jss.bitchat.core.domain.service.MeshSessionController
+import com.jss.bitchat.core.domain.service.IncomingCallNotifier
 import com.jss.bitchat.core.mesh.MeshEvent
 import com.jss.bitchat.core.mesh.PeerId
 import com.jss.bitchat.core.protocol.AppPayload
@@ -30,7 +31,8 @@ import java.util.UUID
 class VoiceCallManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessionController: MeshSessionController,
-    private val profileStore: UserProfileStore
+    private val profileStore: UserProfileStore,
+    private val incomingCallNotifier: IncomingCallNotifier
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
@@ -177,6 +179,7 @@ class VoiceCallManager @Inject constructor(
                     statusNote = "Incoming Bluetooth call"
                 )
                 _activeCall.value = incoming
+                incomingCallNotifier.showIncomingCall(signal.callId, signal.callerName)
                 createVoiceSession(signal.callId).startRingingTone(incoming = true)
                 scheduleRingTimeout(signal.callId)
             }
@@ -248,6 +251,9 @@ class VoiceCallManager @Inject constructor(
 
     private suspend fun endCall(sendSignal: Boolean, note: String) {
         val call = _activeCall.value ?: return
+        if (call.direction == CallDirection.INCOMING) {
+            incomingCallNotifier.dismissIncomingCall(call.callId)
+        }
         if (sendSignal) sendSignal(call, AppPayload.CallSignalType.HANGUP)
         _activeCall.value = call.copy(phase = CallPhase.ENDED, statusNote = note)
         voiceSession?.close()

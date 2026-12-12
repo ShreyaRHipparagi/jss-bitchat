@@ -1,6 +1,7 @@
 package com.jss.bitchat.feature.announcements
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,7 +43,6 @@ import com.jss.bitchat.core.domain.model.CampusAnnouncement
 import com.jss.bitchat.core.ui.components.CampusTagChip
 import com.jss.bitchat.core.ui.components.EmptyPlaceholderCard
 import com.jss.bitchat.core.ui.components.GradientHeroBanner
-import com.jss.bitchat.core.ui.components.HeroActionButton
 import com.jss.bitchat.core.ui.components.PeerAvatar
 import com.jss.bitchat.core.ui.components.SectionCard
 import com.jss.bitchat.core.ui.components.formatEpochTime
@@ -63,6 +64,7 @@ fun AnnouncementsScreen(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
@@ -74,13 +76,7 @@ fun AnnouncementsScreen(
                     eyebrow = "Role-Based Multi-Hop",
                     title = "Campus Broadcasts",
                     subtitle = "Share department updates and urgent notices with nearby devices over Bluetooth.",
-                    trailing = {
-                        HeroActionButton(
-                            icon = Icons.Outlined.Campaign,
-                            contentDescription = "Create broadcast",
-                            onClick = viewModel::openCreateDialog
-                        )
-                    }
+                    trailing = null
                 )
             }
 
@@ -109,6 +105,17 @@ fun AnnouncementsScreen(
                 }
             }
         }
+        FloatingActionButton(
+            onClick = viewModel::openCreateDialog,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 20.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ) {
+            Icon(Icons.Outlined.Campaign, contentDescription = "Create broadcast")
+        }
+    }
 }
 
 @Composable

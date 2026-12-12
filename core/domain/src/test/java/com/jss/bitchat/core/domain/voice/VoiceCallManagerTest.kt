@@ -6,6 +6,7 @@ import com.jss.bitchat.core.database.UserProfileStore
 import com.jss.bitchat.core.domain.model.CallPhase
 import com.jss.bitchat.core.domain.model.CampusPeer
 import com.jss.bitchat.core.domain.service.MeshSessionController
+import com.jss.bitchat.core.domain.service.IncomingCallNotifier
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,7 +23,8 @@ class VoiceCallManagerTest {
         val manager = VoiceCallManager(
             context = mockk<Context>(relaxed = true),
             sessionController = sessionController,
-            profileStore = mockk<UserProfileStore>(relaxed = true)
+            profileStore = mockk<UserProfileStore>(relaxed = true),
+            incomingCallNotifier = mockk<IncomingCallNotifier>(relaxed = true)
         )
         val peer = CampusPeer(
             peerId = "22222222222222222222222222222222",
