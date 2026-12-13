@@ -488,7 +488,7 @@ private fun TeamOwnershipTabContent() {
                             "• Built the offline BLE mesh engine (5-hop routing, Delivered ✓✓ receipts, and reliable 1.5 KB file transfer).\n" +
                             "• Built the on-device Room SQLite database (6 tables) so chats, notices, notes, and files work offline.\n" +
                             "• Added Notification Bell, Live Popups, My Profile sync, File Preview/Open, and this Hub.\n" +
-                            "• Fixed Bluetooth-OFF handling, foreground service crashes, and verified with 135 unit tests + 2 real phones.",
+                            "• Fixed Bluetooth-OFF handling, foreground service crashes, and verified with 143 unit tests + real phones.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

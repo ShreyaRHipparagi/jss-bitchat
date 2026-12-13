@@ -23,6 +23,8 @@
 - **Detailed implementation walkthrough (screens → ViewModels → repository → Room/BLE):** [docs/IMPLEMENTATION_DESIGN.md](docs/IMPLEMENTATION_DESIGN.md)
 - **HLD, LLD, Mermaid flows, module dependencies & ER diagram:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Phone Demo & User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
+- **Simple Feature Code Flow & Team PPT Guide:** [TEAM_PPT_GUIDE.md](TEAM_PPT_GUIDE.md)
+- **Architecture & Feature Comparison Report:** [COMPARISON_REPORT.md](COMPARISON_REPORT.md)
 - **Feature Guide with Screenshots (PDF):** [docs/JSS_BitChat_Feature_Guide.pdf](docs/JSS_BitChat_Feature_Guide.pdf)
 - **Team Workflow & Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Networking Engine Specs:** [docs/networking/engine-guide/README.md](docs/networking/engine-guide/README.md)
