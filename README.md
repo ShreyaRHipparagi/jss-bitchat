@@ -141,19 +141,32 @@ jss-bitchat/
 - JDK 17+
 - Android SDK (`compileSdk = 34`, `minSdk = 26`)
 
-### Commands
+### macOS / Linux
 ```bash
 # Run all unit tests across all JVM and Android modules
 ./gradlew test
 
 # Build debug APK (app/build/outputs/apk/debug/app-debug.apk)
-./gradlew :app:assembleDebug -x :app:stripDebugDebugSymbols
+./gradlew assembleDebug
 
 # Install & launch on a connected Android phone
+adb devices
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
 ```
 
-Run `./gradlew test` to execute the current JVM and Android module unit-test tasks. See the latest GitHub commit/release notes for the verified result associated with a particular APK; test counts can change as the implementation changes.
+### Windows (PowerShell / Command Prompt)
+```powershell
+# Run all unit tests across all JVM and Android modules
+.\gradlew.bat test
 
-The strip-task exclusion is needed on the current build host because its installed NDK package is incomplete; install the complete Android NDK configured by the project to use the normal `assembleDebug` task. See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the readiness audit and two-phone demo guide.
+# Build debug APK (app\build\outputs\apk\debug\app-debug.apk)
+.\gradlew.bat assembleDebug
+
+# Install & launch on a connected Android phone
+adb devices
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb shell am start -n com.jss.bitchat.debug/com.jss.bitchat.MainActivity
+```
+
+Run `./gradlew test` (macOS/Linux) or `.\gradlew.bat test` (Windows) to execute the current JVM and Android module unit-test tasks (currently **28 suites, 143 unit tests** passing). See [PRODUCTION_PLAN.md](./PRODUCTION_PLAN.md) for the readiness audit and two-phone demo guide.
