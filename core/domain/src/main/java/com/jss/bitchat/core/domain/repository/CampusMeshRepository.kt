@@ -36,6 +36,7 @@ import com.jss.bitchat.core.mesh.MeshEvent
 import com.jss.bitchat.core.mesh.PeerId
 import com.jss.bitchat.core.protocol.AppPayload
 import com.jss.bitchat.core.protocol.AppPayloadCodec
+import com.jss.bitchat.core.protocol.ProtocolLimits
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -772,7 +773,7 @@ class CampusMeshRepository @Inject constructor(
                                     lastSeenEpochMs = now
                                 )
                         )
-                        broadcastOwnPresence(target = event.peerId)
+                        broadcastOwnPresence(target = null)
                     }
 
                     is LinkEvent.Disconnected -> {
@@ -813,7 +814,10 @@ class CampusMeshRepository @Inject constructor(
         }
     }
 
-    private suspend fun broadcastOwnPresence(target: PeerId? = null) {
+    private suspend fun broadcastOwnPresence(
+        target: PeerId? = null,
+        isReply: Boolean = false
+    ) {
         if (sessionController.state.value !is MeshSessionState.Running) return
         val profile = userProfileStore.currentProfile()
         val payload = AppPayload.PeerPresence(
@@ -821,7 +825,8 @@ class CampusMeshRepository @Inject constructor(
             department = profile.department,
             role = profile.role,
             campus = profile.campus,
-            sentAtEpochMs = System.currentTimeMillis()
+            sentAtEpochMs = System.currentTimeMillis(),
+            isReply = isReply
         )
         runCatching {
             if (target != null) {
@@ -840,6 +845,7 @@ class CampusMeshRepository @Inject constructor(
         when (decoded) {
             is AppPayload.PeerPresence -> {
                 val existing = peerDao.findById(sourceId)
+                val hops = (ProtocolLimits.INITIAL_TTL - event.packet.ttl + 1).coerceIn(1, ProtocolLimits.INITIAL_TTL)
                 peerDao.upsert(
                     PeerEntity(
                         peerId = sourceId,
@@ -850,7 +856,7 @@ class CampusMeshRepository @Inject constructor(
                         isOnline = true,
                         rssi = existing?.rssi ?: -60,
                         signalBars = existing?.signalBars ?: 4,
-                        hopCount = existing?.hopCount ?: 1,
+                        hopCount = hops,
                         lastSeenEpochMs = now
                     )
                 )
@@ -859,9 +865,13 @@ class CampusMeshRepository @Inject constructor(
                     conversationDao.upsert(
                         conv.copy(
                             title = decoded.displayName,
-                            subtitle = "${decoded.department} · ${decoded.role}"
+                            subtitle = "${decoded.department} · ${decoded.role}",
+                            relaySummary = if (hops <= 1) "Direct BLE link" else "$hops mesh hops"
                         )
                     )
+                }
+                if (!decoded.isReply && hops > 1) {
+                    broadcastOwnPresence(target = event.source, isReply = true)
                 }
             }
 

@@ -590,6 +590,52 @@ class CampusMeshRepositoryEdgeCaseTest {
         assertThat(repository.alerts.value.first().isRead).isTrue()
         assertThat(repository.databaseSnapshot.first().messageCount).isAtLeast(1)
     }
+
+    @Test
+    fun `multi-hop peer presence calculates hopCount and sends direct presence reply`() = runBlocking {
+        meshStateFlow.value = MeshSessionState.Running(
+            localPeerId = localPeerFlow.value!!,
+            readyPeers = setOf(PeerId("33333333333333333333333333333333"))
+        )
+        val distantPeer = PeerId("44444444444444444444444444444444")
+        val presence = AppPayload.PeerPresence(
+            displayName = "Distant Peer C",
+            department = "ISE · Year 3",
+            role = "Student",
+            campus = "JSSATE Bengaluru",
+            sentAtEpochMs = 2000L,
+            isReply = false
+        )
+        val packetId = PacketIdGenerator().generateId()
+        meshEventsFlow.emit(
+            MeshEvent.MessageDelivered(
+                messageId = ByteArrayKey(packetId),
+                source = distantPeer,
+                packet = MeshPacket(
+                    protocolVersion = ProtocolLimits.PROTOCOL_VERSION,
+                    packetId = packetId,
+                    messageId = packetId,
+                    sourceId = distantPeer.toByteArray(),
+                    destinationId = PeerId.BROADCAST.toByteArray(),
+                    packetType = PacketType.DATA,
+                    ttl = ProtocolLimits.INITIAL_TTL - 1, // 2 hops away
+                    sequenceNumber = 1L,
+                    payload = AppPayloadCodec.encode(presence)
+                )
+            )
+        )
+        delay(80)
+
+        val peer = repository.peers.first().first { it.peerId == distantPeer.value }
+        assertThat(peer.isOnline).isTrue()
+        assertThat(peer.hopCount).isEqualTo(2)
+        io.mockk.coVerify {
+            sessionController.sendDirect(
+                distantPeer,
+                match { it is AppPayload.PeerPresence && it.isReply }
+            )
+        }
+    }
 }
 
 private class FakePeerDao : PeerDao {

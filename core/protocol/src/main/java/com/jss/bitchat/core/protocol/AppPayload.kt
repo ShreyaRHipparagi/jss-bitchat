@@ -19,7 +19,8 @@ sealed interface AppPayload {
         val department: String,
         val role: String,
         val campus: String,
-        val sentAtEpochMs: Long
+        val sentAtEpochMs: Long,
+        val isReply: Boolean = false
     ) : AppPayload
 
     @Serializable
